@@ -1,0 +1,31 @@
+[project]
+name = "opsbridge-ai-backend"
+version = "0.1.0"
+description = "OpsBridge AI FastAPI backend"
+requires-python = ">=3.11"
+dependencies = [
+    "alembic>=1.14.0",
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.115.0",
+    "langgraph>=1.2.24",
+    "openai>=1.55.0",
+    "pgvector>=0.3.6",
+    "psycopg[binary]>=3.2.0",
+    "pydantic-settings>=2.6.0",
+    "pypdf>=5.0.0",
+    "python-docx>=1.1.2",
+    "python-multipart>=0.0.12",
+    "sqlalchemy>=2.0.0",
+    "tiktoken>=0.8.0",
+    "uvicorn[standard]>=0.32.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.0",
+    "pytest>=8.3.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

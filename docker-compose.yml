@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: opsbridge-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-opsbridge}
+      POSTGRES_USER: ${POSTGRES_USER:-opsbridge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opsbridge_dev_password}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - opsbridge-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opsbridge} -d ${POSTGRES_DB:-opsbridge}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  opsbridge-db-data:
