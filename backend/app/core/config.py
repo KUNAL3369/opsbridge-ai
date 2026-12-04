@@ -27,7 +27,7 @@ class Settings(BaseSettings):
 
     postgres_db: str = "opsbridge"
     postgres_user: str = "opsbridge"
-    postgres_password: str = "opsbridge_dev_password"
+    postgres_password: str = "change-me-local-postgres-password"
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5434
     database_url: str | None = None
@@ -208,11 +208,12 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "allowed_hosts must contain explicit hostnames without '*' in production"
                 )
+            placeholders = {"change-me-local-postgres-password", "changeme", "change-me"}
             if (
-                self.postgres_password == "opsbridge_dev_password"
+                self.postgres_password in placeholders
                 or (
                     self.database_url is not None
-                    and "opsbridge_dev_password" in self.database_url
+                    and any(p in self.database_url for p in placeholders)
                 )
             ):
                 raise ValueError(

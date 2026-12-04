@@ -41,13 +41,13 @@ def test_production_settings_validation_blocks_insecure_defaults() -> None:
     assert valid.effective_session_cookie_secure is True
     assert valid.effective_log_json is True
 
-    # Reject default dev database password
+    # Reject default dev database placeholder password
     with pytest.raises(ValidationError, match="Default development database password"):
         Settings(
             **{
                 **common_prod,
-                "POSTGRES_PASSWORD": "opsbridge_dev_password",
-                "DATABASE_URL": "postgresql+psycopg://opsbridge:opsbridge_dev_password@db:5432/opsbridge",
+                "POSTGRES_PASSWORD": "change-me-local-postgres-password",
+                "DATABASE_URL": "postgresql+psycopg://opsbridge:change-me-local-postgres-password@db:5432/opsbridge",
             }
         )
 

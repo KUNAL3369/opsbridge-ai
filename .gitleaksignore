@@ -1,0 +1,6 @@
+# Narrowly scoped fingerprints for deterministic synthetic test fixtures only.
+# Do NOT add broad directory exclusions or ignore real credentials.
+backend/tests/test_ops_009e_hardening.py:generic-api-key:109
+103eb8e0d85073e2b1307c3bff8f453af711fe65:backend/tests/test_ops_009e_hardening.py:generic-api-key:109
+backend/tests/test_notifications.py:generic-api-key:192
+103eb8e0d85073e2b1307c3bff8f453af711fe65:backend/tests/test_notifications.py:generic-api-key:192

@@ -10,6 +10,24 @@ permissions:
   contents: read
 
 jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install pinned Gitleaks v8.30.1
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+          rm -f gitleaks.tar.gz
+          gitleaks version
+      - name: Scan working tree (redacted)
+        run: gitleaks dir . --redact --no-banner
+      - name: Scan Git history (redacted)
+        run: gitleaks git . --redact --no-banner
+
   backend:
     runs-on: ubuntu-latest
     services:

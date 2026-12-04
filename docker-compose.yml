@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-opsbridge}
       POSTGRES_USER: ${POSTGRES_USER:-opsbridge}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opsbridge_dev_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
     volumes:

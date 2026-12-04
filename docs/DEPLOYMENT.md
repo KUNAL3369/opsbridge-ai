@@ -16,7 +16,7 @@ When `APP_ENV=production`, `app.core.config.Settings` refuses startup if any of 
 3. `TRUSTED_PROXY_CIDRS` contains wildcard `*`, `0.0.0.0/0`, or `::/0`.
 4. `CORS_ORIGINS` is empty or contains `*`.
 5. `ALLOWED_HOSTS` is empty or contains `*`.
-6. `POSTGRES_PASSWORD` or `DATABASE_URL` still contains the development placeholder password `opsbridge_dev_password`.
+6. `POSTGRES_PASSWORD` or `DATABASE_URL` still contains a development placeholder password (such as `change-me-local-postgres-password`).
 7. `SESSION_COOKIE_SAMESITE=none` without secure cookies.
 8. `EXPERIMENTAL_WHATSAPP_OTP_ENABLED=true` without `OTP_HMAC_SECRET` (>= 32 characters).
 

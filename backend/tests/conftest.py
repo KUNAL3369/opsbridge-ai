@@ -1,5 +1,12 @@
 from collections.abc import Generator
+import os
 import uuid
+
+# Ensure automated tests never send real external emails or WhatsApp messages from local .env
+os.environ["EMAIL_PROVIDER"] = "disabled"
+os.environ["WHATSAPP_PROVIDER"] = "disabled"
+os.environ["TOOLS_EXTERNAL_EMAIL_ENABLED"] = "false"
+os.environ["TOOLS_EXTERNAL_WHATSAPP_ENABLED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient
