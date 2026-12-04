@@ -1,0 +1,30 @@
+# Optional experimental GoWA WhatsApp adapter override.
+# Disabled in core production deployments. Compose explicitly alongside docker-compose.prod.yml:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.whatsapp.yml --env-file .env.prod up -d
+services:
+  backend:
+    depends_on:
+      gowa:
+        condition: service_started
+    environment:
+      GOWA_BASE_URL: ${GOWA_BASE_URL:-http://gowa:3000}
+      GOWA_USERNAME: ${GOWA_USERNAME:?Set GOWA_USERNAME when enabling WhatsApp GoWA integration}
+      GOWA_PASSWORD: ${GOWA_PASSWORD:?Set GOWA_PASSWORD when enabling WhatsApp GoWA integration}
+
+  gowa:
+    image: ghcr.io/aldinokemal/go-whatsapp-web-multidevice:v9.5.0
+    restart: unless-stopped
+    environment:
+      APP_PORT: 3000
+      APP_HOST: 0.0.0.0
+      APP_DEBUG: "false"
+      APP_BASIC_AUTH: ${GOWA_BASIC_AUTH:?Set GOWA_BASIC_AUTH (username:password) when enabling WhatsApp GoWA integration}
+      APP_UI_ENABLED: "false"
+      MCP_ENABLED: "false"
+      WHATSAPP_ACCOUNT_VALIDATION: "true"
+    volumes:
+      - opsbridge-prod-gowa-data:/app/storages
+    # Internal Docker network only; never publish GoWA ports to host/public network.
+
+volumes:
+  opsbridge-prod-gowa-data:

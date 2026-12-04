@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: opsbridge
+          POSTGRES_PASSWORD: opsbridge_ci_password
+          POSTGRES_DB: opsbridge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U opsbridge"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql+psycopg://opsbridge:opsbridge_ci_password@127.0.0.1:5432/opsbridge_test
+      LLM_PROVIDER: mock
+      EMBEDDING_PROVIDER: mock
+      EMAIL_PROVIDER: disabled
+      WHATSAPP_PROVIDER: disabled
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Run Alembic migrations
+        working-directory: backend
+        run: uv run alembic upgrade head
+      - name: Run pytest
+        working-directory: backend
+        run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+      - name: Run Vitest
+        working-directory: frontend
+        run: npm run test
+      - name: Build production bundle
+        working-directory: frontend
+        run: npm run build

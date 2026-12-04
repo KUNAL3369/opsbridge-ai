@@ -40,6 +40,11 @@ desktop.ini
 *.log
 npm-debug.log*
 
-# Local knowledge document storage
+# Local knowledge document storage & dumps
 backend/storage/
 storage/
+*.dump
+*.sql.bak
+
+# Untracked local reference projects
+/Authentication/
