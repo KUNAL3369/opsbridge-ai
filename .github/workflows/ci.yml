@@ -39,6 +39,10 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: uv sync --frozen
+      - name: Create opsbridge database for health/db tests
+        working-directory: backend
+        run: >-
+          uv run python -c "import psycopg; conn = psycopg.connect('postgresql://opsbridge:opsbridge_ci_password@127.0.0.1:5432/opsbridge_test', autocommit=True); conn.execute('CREATE DATABASE opsbridge'); conn.close()"
       - name: Run Alembic migrations
         working-directory: backend
         env:
