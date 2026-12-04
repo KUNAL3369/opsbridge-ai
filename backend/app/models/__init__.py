@@ -5,9 +5,13 @@ from app.models.approval import (
     ApprovalStatus,
 )
 from app.models.auth import (
+    OtpChallenge,
+    PasswordRecoveryToken,
+    RateLimitBucket,
     User,
     UserSession,
     Workspace,
+    WorkspaceInvitation,
     WorkspaceMembership,
     WorkspaceRole,
 )
@@ -25,6 +29,13 @@ from app.models.knowledge import (
     KnowledgeFileType,
     KnowledgeIndexMetadata,
     KnowledgeProcessingStatus,
+)
+from app.models.notifications import (
+    NotificationChannel,
+    NotificationDelivery,
+    NotificationDeliveryStatus,
+    NotificationPreference,
+    WorkspaceIntegrationPolicy,
 )
 from app.models.request import (
     AIAnalysisStatus,
@@ -55,6 +66,13 @@ __all__ = [
     "KnowledgeFileType",
     "KnowledgeIndexMetadata",
     "KnowledgeProcessingStatus",
+    "NotificationChannel",
+    "NotificationDelivery",
+    "NotificationDeliveryStatus",
+    "NotificationPreference",
+    "OtpChallenge",
+    "PasswordRecoveryToken",
+    "RateLimitBucket",
     "Request",
     "RequestCategory",
     "RequestPriority",
@@ -68,6 +86,8 @@ __all__ = [
     "WorkflowRecommendationStatus",
     "WorkflowRunStatus",
     "Workspace",
+    "WorkspaceIntegrationPolicy",
+    "WorkspaceInvitation",
     "WorkspaceMembership",
     "WorkspaceRole",
 ]

@@ -52,17 +52,11 @@ class ExecutionCreateRequest(BaseModel):
     tool_name: str = Field(..., min_length=1, max_length=80)
     approval_id: uuid.UUID | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
-    executed_by: str | None = Field(default=None, max_length=120)
 
     @field_validator("tool_name", mode="before")
     @classmethod
     def validate_tool_name(cls, value: object) -> str:
         return _strip_required_text(value, "tool_name")
-
-    @field_validator("executed_by", mode="before")
-    @classmethod
-    def validate_executed_by(cls, value: object) -> str | None:
-        return _strip_optional_text(value, "executed_by")
 
 
 class ExecutionMarkInterruptedRequest(BaseModel):
@@ -70,14 +64,8 @@ class ExecutionMarkInterruptedRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    operator_name: str = Field(..., min_length=1, max_length=120)
     comment: str = Field(..., min_length=1, max_length=2000)
     confirm_process_inactive: bool
-
-    @field_validator("operator_name", mode="before")
-    @classmethod
-    def validate_operator_name(cls, value: object) -> str:
-        return _strip_required_text(value, "operator_name")
 
     @field_validator("comment", mode="before")
     @classmethod
@@ -91,6 +79,7 @@ class ExecutionAuditLogResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    workspace_id: uuid.UUID
     execution_id: uuid.UUID
     request_id: uuid.UUID
     approval_id: uuid.UUID | None = None
@@ -98,6 +87,7 @@ class ExecutionAuditLogResponse(BaseModel):
     from_status: ExecutionStatus | None = None
     to_status: ExecutionStatus
     actor_name: str | None = None
+    actor_user_id: uuid.UUID | None = None
     message: str | None = None
     identity_verified: bool = False
     created_at: datetime
@@ -109,6 +99,7 @@ class ExecutionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    workspace_id: uuid.UUID
     request_id: uuid.UUID
     approval_id: uuid.UUID | None = None
     workflow_run_id: uuid.UUID | None = None
@@ -119,6 +110,7 @@ class ExecutionResponse(BaseModel):
     input_payload: dict[str, Any] = Field(default_factory=dict)
     output_payload: dict[str, Any] | None = None
     executed_by: str | None = None
+    executed_by_user_id: uuid.UUID | None = None
     idempotency_key: str
     correlation_id: uuid.UUID
     error_code: str | None = None

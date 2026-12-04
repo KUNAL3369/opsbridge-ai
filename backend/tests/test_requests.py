@@ -7,6 +7,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.auth import Workspace
 from app.models.request import (
     Request,
     RequestCategory,
@@ -125,10 +126,13 @@ def test_create_request_invalid_priority(request_client: TestClient) -> None:
 
 
 def test_list_requests_ordered_newest_first(
-    request_client: TestClient, db_session: Session
+    request_client: TestClient,
+    db_session: Session,
+    default_workspace: Workspace,
 ) -> None:
     now = datetime.now(timezone.utc)
     older = Request(
+        workspace_id=default_workspace.id,
         title="Older request",
         description="First created",
         category=RequestCategory.GENERAL_OPERATIONS,
@@ -138,6 +142,7 @@ def test_list_requests_ordered_newest_first(
         updated_at=now - timedelta(hours=2),
     )
     newer = Request(
+        workspace_id=default_workspace.id,
         title="Newer request",
         description="Second created",
         category=RequestCategory.TECHNICAL_ISSUE,
@@ -160,12 +165,15 @@ def test_list_requests_ordered_newest_first(
 
 
 def test_list_requests_pagination(
-    request_client: TestClient, db_session: Session
+    request_client: TestClient,
+    db_session: Session,
+    default_workspace: Workspace,
 ) -> None:
     base_time = datetime.now(timezone.utc)
     for idx in range(5):
         db_session.add(
             Request(
+                workspace_id=default_workspace.id,
                 title=f"Request {idx}",
                 description=f"Description {idx}",
                 category=RequestCategory.GENERAL_OPERATIONS,
@@ -376,6 +384,7 @@ def test_invalid_uuid_path_parameters(request_client: TestClient) -> None:
 def test_database_persistence_and_enum_check_constraints(
     request_client: TestClient,
     test_engine: Engine,
+    default_workspace: Workspace,
 ) -> None:
     created = _create_sample_request(
         request_client,
@@ -393,10 +402,10 @@ def test_database_persistence_and_enum_check_constraints(
         with pytest.raises(IntegrityError):
             fresh_session.execute(
                 text(
-                    "INSERT INTO requests (id, title, description, category, priority, status) "
-                    "VALUES (:id, 'Bad', 'Bad', 'not_a_category', 'low', 'submitted')"
+                    "INSERT INTO requests (id, workspace_id, title, description, category, priority, status) "
+                    "VALUES (:id, :ws_id, 'Bad', 'Bad', 'not_a_category', 'low', 'submitted')"
                 ),
-                {"id": uuid.uuid4()},
+                {"id": uuid.uuid4(), "ws_id": default_workspace.id},
             )
             fresh_session.commit()
         fresh_session.rollback()

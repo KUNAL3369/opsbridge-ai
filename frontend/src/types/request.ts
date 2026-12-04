@@ -19,6 +19,8 @@ export type AIAnalysisStatus = 'not_started' | 'completed' | 'failed'
 
 export interface OperationalRequest {
   id: string
+  workspace_id?: string
+  created_by_user_id?: string | null
   title: string
   description: string
   category: RequestCategory

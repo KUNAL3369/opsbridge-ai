@@ -155,9 +155,13 @@ class WorkflowNodes:
         )
 
     def load_request(self, state: WorkflowState) -> dict[str, Any]:
-        """Node 1: Load existing operational request record without mutating it."""
+        """Node 1: Load existing workspace-scoped operational request without mutating it."""
         try:
-            record = get_request_by_id(self._db, state.request_id)
+            record = get_request_by_id(
+                self._db,
+                state.request_id,
+                workspace_id=state.workspace_id,
+            )
         except RequestNotFoundError:
             return {
                 "request_exists": False,
@@ -242,6 +246,7 @@ class WorkflowNodes:
                     top_k=state.top_k,
                     min_similarity=state.min_similarity,
                 ),
+                workspace_id=state.workspace_id,
                 settings=self._settings,
                 embedding_service_factory=self._embedding_service_factory,
             )
@@ -431,7 +436,9 @@ class WorkflowNodes:
         )
 
         run_record = RequestWorkflowRun(
+            workspace_id=state.workspace_id,
             request_id=state.request_id,
+            correlation_id=state.correlation_id,
             workflow_status=workflow_status,
             analysis_summary=state.analysis_summary,
             suggested_category=state.suggested_category,
@@ -457,7 +464,10 @@ class WorkflowNodes:
             # Lock parent Request row to serialize concurrent workflow runs and approval decisions
             locked_request = self._db.scalars(
                 select(Request)
-                .where(Request.id == state.request_id)
+                .where(
+                    Request.id == state.request_id,
+                    Request.workspace_id == state.workspace_id,
+                )
                 .with_for_update()
             ).first()
             if locked_request is None:
@@ -473,6 +483,7 @@ class WorkflowNodes:
                 latest_completed_at = self._db.scalars(
                     select(func.max(RequestWorkflowRun.completed_at)).where(
                         RequestWorkflowRun.request_id == state.request_id,
+                        RequestWorkflowRun.workspace_id == state.workspace_id,
                         RequestWorkflowRun.workflow_status
                         == WorkflowRunStatus.COMPLETED,
                     )
@@ -493,6 +504,7 @@ class WorkflowNodes:
                 supersede_pending_approvals_for_request(
                     self._db,
                     request_id=state.request_id,
+                    workspace_id=state.workspace_id,
                     new_workflow_run_id=run_record.id,
                 )
             self._db.commit()

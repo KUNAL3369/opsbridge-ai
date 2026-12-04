@@ -133,9 +133,6 @@ describe('ApprovalSection', () => {
         screen.getByRole('button', { name: /request human approval/i }),
       ).toBeInTheDocument()
     })
-    expect(
-      screen.getByText(/unverified self-reported operator labels/i),
-    ).toBeInTheDocument()
 
     fireEvent.click(
       screen.getByRole('button', { name: /request human approval/i }),
@@ -146,18 +143,10 @@ describe('ApprovalSection', () => {
         screen.getByRole('button', { name: /approve recommendation/i }),
       ).toBeInTheDocument()
     })
+    expect(
+      screen.getByText(/unverified legacy record/i),
+    ).toBeInTheDocument()
 
-    // Missing reviewer label validation
-    fireEvent.click(
-      screen.getByRole('button', { name: /approve recommendation/i }),
-    )
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      /reviewer label is required/i,
-    )
-
-    fireEvent.change(screen.getByLabelText(/reviewer label/i), {
-      target: { value: 'secops-bob' },
-    })
     fireEvent.change(screen.getByLabelText(/decision comment/i), {
       target: { value: 'Verified ticket.' },
     })
@@ -226,9 +215,6 @@ describe('ApprovalSection', () => {
       ).toBeInTheDocument()
     })
 
-    fireEvent.change(screen.getByLabelText(/reviewer label/i), {
-      target: { value: 'secops-bob' },
-    })
     fireEvent.click(
       screen.getByRole('button', { name: /reject recommendation/i }),
     )

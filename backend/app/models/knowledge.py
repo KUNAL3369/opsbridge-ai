@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -73,11 +75,36 @@ class KnowledgeDocument(Base):
     """Uploaded knowledge document metadata and processing status."""
 
     __tablename__ = "knowledge_documents"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "workspace_id",
+            name="uq_knowledge_documents_id_workspace",
+        ),
+        Index(
+            "uq_knowledge_documents_workspace_content_hash",
+            "workspace_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("processing_status != 'failed'"),
+        ),
+        Index(
+            "ix_knowledge_documents_workspace_id_created_at",
+            "workspace_id",
+            "created_at",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
     )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -140,6 +167,12 @@ class KnowledgeChunk(Base):
 
     __tablename__ = "knowledge_chunks"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["document_id", "workspace_id"],
+            ["knowledge_documents.id", "knowledge_documents.workspace_id"],
+            name="fk_knowledge_chunks_document_workspace",
+            ondelete="CASCADE",
+        ),
         UniqueConstraint(
             "document_id",
             "chunk_index",
@@ -149,6 +182,11 @@ class KnowledgeChunk(Base):
             "ix_knowledge_chunks_document_id_chunk_index",
             "document_id",
             "chunk_index",
+        ),
+        Index(
+            "ix_knowledge_chunks_workspace_document",
+            "workspace_id",
+            "document_id",
         ),
         Index(
             "ix_knowledge_chunks_embedding_hnsw",
@@ -164,9 +202,14 @@ class KnowledgeChunk(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     document_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("knowledge_documents.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

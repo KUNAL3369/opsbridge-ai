@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError } from '../api/client'
+import { useOptionalAuth } from '../auth/AuthContext'
 import {
   createExecution,
   getExecution,
@@ -31,6 +32,11 @@ type KeyOutcomeState =
 const RETAIN_KEY_ERROR_CODES = new Set(['execution_in_progress'])
 const DEFINITIVE_REJECTION_CODES = new Set([
   'approval_consumed',
+  'approval_binding_mismatch',
+  'approval_identity_unverified',
+  'external_integration_disabled',
+  'recipient_not_allowlisted',
+  'external_quota_exceeded',
   'stale_workflow',
   'terminal_request',
   'tool_disabled',
@@ -75,6 +81,8 @@ function executionBadgeStyle(status: ExecutionStatus): string {
       return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
     case 'failed':
       return 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+    case 'unknown_outcome':
+      return 'border-orange-500/40 bg-orange-500/10 text-orange-300'
     case 'interrupted':
       return 'border-amber-500/40 bg-amber-500/10 text-amber-300'
     case 'running':
@@ -88,6 +96,12 @@ export function ExecutionSection({
   requestStatus,
   approvals,
 }: ExecutionSectionProps) {
+  const { user, hasPermission } = useOptionalAuth()
+  const canRunReadOnly = hasPermission('execution:run_read_only')
+  const canRunWrite = hasPermission('execution:run_write')
+  const canRunExternalWrite = hasPermission('execution:run_external_write')
+  const canRecoverExecution = hasPermission('execution:recover')
+
   const [tools, setTools] = useState<ToolMetadata[]>([])
   const [selectedToolName, setSelectedToolName] = useState<string>('')
   const [executions, setExecutions] = useState<ExecutionSummary[]>([])
@@ -101,7 +115,6 @@ export function ExecutionSection({
   const [errorCode, setErrorCode] = useState<string | null>(null)
 
   // Form inputs
-  const [executedBy, setExecutedBy] = useState('')
   const [userEmail, setUserEmail] = useState('')
   const [resourceName, setResourceName] = useState('')
   const [accessLevel, setAccessLevel] = useState<'read_only' | 'standard'>(
@@ -109,6 +122,16 @@ export function ExecutionSection({
   )
   const [durationHours, setDurationHours] = useState<number>(24)
   const [ticketReference, setTicketReference] = useState('')
+  const [emailSubject, setEmailSubject] = useState('')
+  const [emailBodyText, setEmailBodyText] = useState('')
+  const [emailTemplateKey, setEmailTemplateKey] = useState<
+    'custom_plain' | 'incident_notice' | 'access_update' | 'maintenance_window'
+  >('custom_plain')
+  const [whatsappPhone, setWhatsappPhone] = useState('')
+  const [whatsappMessage, setWhatsappMessage] = useState('')
+  const [whatsappSeverity, setWhatsappSeverity] = useState<
+    'info' | 'warn' | 'critical'
+  >('info')
   const [confirmWriteExecution, setConfirmWriteExecution] = useState(false)
 
   // Client-managed Idempotency-Key lifecycle state
@@ -119,7 +142,6 @@ export function ExecutionSection({
   const [abandonConfirmVisible, setAbandonConfirmVisible] = useState(false)
 
   // Manual recovery form
-  const [recoveryOperator, setRecoveryOperator] = useState('')
   const [recoveryComment, setRecoveryComment] = useState('')
   const [confirmProcessInactive, setConfirmProcessInactive] = useState(false)
 
@@ -189,6 +211,24 @@ export function ExecutionSection({
         duration_hours: durationHours,
       }
     }
+    if (selectedTool.name === 'send_ops_email') {
+      return {
+        to_email: userEmail.trim(),
+        subject: emailSubject.trim(),
+        body_text: emailBodyText.trim(),
+        template_key: emailTemplateKey,
+      }
+    }
+    if (selectedTool.name === 'send_whatsapp_ops_alert') {
+      return {
+        phone_e164: whatsappPhone.trim(),
+        message: whatsappMessage.trim(),
+        severity: whatsappSeverity,
+      }
+    }
+    if (selectedTool.name === 'check_whatsapp_device_health') {
+      return { check_connectivity: true }
+    }
     return {
       user_email: userEmail.trim(),
       ...(ticketReference.trim()
@@ -253,7 +293,6 @@ export function ExecutionSection({
           ? eligibleApproval?.id ?? null
           : undefined,
         arguments: buildArguments(),
-        executed_by: executedBy.trim() || undefined,
       })
       // Confirmed terminal result (200/201) -> clear retained key
       setActiveIdempotencyKey(null)
@@ -322,9 +361,9 @@ export function ExecutionSection({
 
   async function handleMarkInterrupted() {
     if (!selectedDetail) return
-    if (!recoveryOperator.trim() || !recoveryComment.trim()) {
+    if (!recoveryComment.trim()) {
       setErrorMessage(
-        'Operator label and explanation comment are required to mark an execution interrupted.',
+        'Explanation comment is required to mark an execution interrupted.',
       )
       return
     }
@@ -340,7 +379,6 @@ export function ExecutionSection({
     setErrorCode(null)
     try {
       const updated = await markExecutionInterrupted(selectedDetail.id, {
-        operator_name: recoveryOperator.trim(),
         comment: recoveryComment.trim(),
         confirm_process_inactive: true,
       })
@@ -363,8 +401,17 @@ export function ExecutionSection({
   const writeBlockedNoApproval = Boolean(
     selectedTool?.requires_approval && !eligibleApproval,
   )
+  const roleAllowedForSelectedTool = selectedTool
+    ? selectedTool.risk_classification === 'external_write'
+      ? canRunExternalWrite
+      : selectedTool.risk_classification === 'simulated_write'
+        ? canRunWrite
+        : canRunReadOnly
+    : false
   const inputsDisabled =
-    executing || keyOutcomeState === 'uncertain_retryable'
+    executing ||
+    keyOutcomeState === 'uncertain_retryable' ||
+    !canRunReadOnly
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-6">
@@ -381,14 +428,26 @@ export function ExecutionSection({
       </div>
 
       <div className="mt-4 space-y-2">
-        <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
-          Simulated tools only — no real external systems, accounts, permissions,
-          or credentials are created or modified.
-        </div>
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
-          Single-workspace MVP notice: executing operator attribution is an
-          unverified self-reported label (identity_verified = false).
-        </div>
+        {selectedTool?.risk_classification === 'external_write' ? (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200">
+            REAL EXTERNAL OPERATION — this tool dispatches external
+            communication to allowlisted recipients only after exact-argument
+            human approval.
+          </div>
+        ) : (
+          <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
+            Simulated tools only — no real external systems, accounts,
+            permissions, or credentials are created or modified.
+          </div>
+        )}
+        {user ? (
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+            Authenticated executing identity:{' '}
+            <strong className="text-white">
+              {user.display_name} ({user.email})
+            </strong>
+          </div>
+        ) : null}
       </div>
 
       {errorMessage ? (
@@ -455,13 +514,13 @@ export function ExecutionSection({
       ) : (
         <div className="mt-5 space-y-6">
           <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-            <div className="grid gap-4 md:grid-cols-2">
+            <div>
               <label className="block text-xs text-slate-300">
                 <span>Select Registered Tool</span>
                 <select
                   aria-label="Registered Tool"
                   value={selectedToolName}
-                  disabled={inputsDisabled}
+                  disabled={executing || keyOutcomeState === 'uncertain_retryable'}
                   onChange={(event) => {
                     const nextName = event.target.value
                     handleParameterChange(() => {
@@ -478,20 +537,6 @@ export function ExecutionSection({
                   ))}
                 </select>
               </label>
-
-              <label className="block text-xs text-slate-300">
-                <span>Executing Operator (unverified MVP)</span>
-                <input
-                  type="text"
-                  value={executedBy}
-                  disabled={inputsDisabled}
-                  onChange={(event) =>
-                    handleParameterChange(() => setExecutedBy(event.target.value))
-                  }
-                  placeholder="e.g. ops-engineer-alice"
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
-                />
-              </label>
             </div>
 
             {selectedTool ? (
@@ -499,13 +544,20 @@ export function ExecutionSection({
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span
                     className={`rounded-full border px-2.5 py-0.5 font-medium ${
-                      selectedTool.risk_classification === 'simulated_write'
-                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                        : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      selectedTool.risk_classification === 'external_write'
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                        : selectedTool.risk_classification === 'simulated_write'
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                          : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
                     }`}
                   >
                     Risk: {selectedTool.risk_classification}
                   </span>
+                  {!selectedTool.enabled ? (
+                    <span className="rounded-full border border-rose-500/40 bg-rose-950/40 px-2.5 py-0.5 text-rose-300">
+                      Disabled
+                    </span>
+                  ) : null}
                   <span className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-slate-300">
                     v{selectedTool.version}
                   </span>
@@ -536,96 +588,220 @@ export function ExecutionSection({
                 )}
 
                 <div className="grid gap-3 md:grid-cols-2">
-                  <label className="block text-xs text-slate-300">
-                    <span>User Email</span>
-                    <input
-                      type="email"
-                      value={userEmail}
-                      disabled={inputsDisabled}
-                      onChange={(event) =>
-                        handleParameterChange(() =>
-                          setUserEmail(event.target.value),
-                        )
-                      }
-                      placeholder="analyst@example.com"
-                      className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
-                    />
-                  </label>
-
-                  {selectedTool.name !== 'reset_test_password' ? (
-                    <label className="block text-xs text-slate-300">
-                      <span>Resource Name</span>
-                      <input
-                        type="text"
-                        value={resourceName}
-                        disabled={inputsDisabled}
-                        onChange={(event) =>
-                          handleParameterChange(() =>
-                            setResourceName(event.target.value),
-                          )
-                        }
-                        placeholder="analytics-pg-replica"
-                        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
-                      />
-                    </label>
-                  ) : (
-                    <label className="block text-xs text-slate-300">
-                      <span>Ticket Reference (optional)</span>
-                      <input
-                        type="text"
-                        value={ticketReference}
-                        disabled={inputsDisabled}
-                        onChange={(event) =>
-                          handleParameterChange(() =>
-                            setTicketReference(event.target.value),
-                          )
-                        }
-                        placeholder="INC-1042"
-                        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
-                      />
-                    </label>
-                  )}
-
-                  {selectedTool.name === 'provision_test_access' ? (
+                  {selectedTool.name === 'check_whatsapp_device_health' ? (
+                    <p className="text-xs text-slate-400 md:col-span-2">
+                      Checks connectivity of the server-configured GoWA WhatsApp
+                      device without accepting custom URLs or exposing pairing
+                      credentials.
+                    </p>
+                  ) : selectedTool.name === 'send_whatsapp_ops_alert' ? (
                     <>
                       <label className="block text-xs text-slate-300">
-                        <span>Access Level</span>
-                        <select
-                          aria-label="Access Level"
-                          value={accessLevel}
+                        <span>Recipient Phone (E.164 digits)</span>
+                        <input
+                          type="text"
+                          value={whatsappPhone}
                           disabled={inputsDisabled}
                           onChange={(event) =>
                             handleParameterChange(() =>
-                              setAccessLevel(
-                                event.target.value as 'read_only' | 'standard',
+                              setWhatsappPhone(event.target.value),
+                            )
+                          }
+                          placeholder="15551234567"
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                        />
+                      </label>
+                      <label className="block text-xs text-slate-300">
+                        <span>Severity</span>
+                        <select
+                          aria-label="WhatsApp Alert Severity"
+                          value={whatsappSeverity}
+                          disabled={inputsDisabled}
+                          onChange={(event) =>
+                            handleParameterChange(() =>
+                              setWhatsappSeverity(
+                                event.target.value as
+                                  | 'info'
+                                  | 'warn'
+                                  | 'critical',
                               ),
                             )
                           }
                           className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
                         >
-                          <option value="read_only">read_only</option>
-                          <option value="standard">standard</option>
+                          <option value="info">info</option>
+                          <option value="warn">warn</option>
+                          <option value="critical">critical</option>
                         </select>
                       </label>
-
-                      <label className="block text-xs text-slate-300">
-                        <span>Duration Hours (1-720)</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={720}
-                          value={durationHours}
+                      <label className="block text-xs text-slate-300 md:col-span-2">
+                        <span>Alert Message</span>
+                        <textarea
+                          rows={3}
+                          value={whatsappMessage}
                           disabled={inputsDisabled}
                           onChange={(event) =>
                             handleParameterChange(() =>
-                              setDurationHours(Number(event.target.value)),
+                              setWhatsappMessage(event.target.value),
                             )
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
+                          placeholder="Exact approved WhatsApp alert text..."
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
                         />
                       </label>
                     </>
-                  ) : null}
+                  ) : (
+                    <>
+                      <label className="block text-xs text-slate-300">
+                        <span>User Email</span>
+                        <input
+                          type="email"
+                          value={userEmail}
+                          disabled={inputsDisabled}
+                          onChange={(event) =>
+                            handleParameterChange(() =>
+                              setUserEmail(event.target.value),
+                            )
+                          }
+                          placeholder="analyst@example.com"
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                        />
+                      </label>
+
+                      {selectedTool.name === 'send_ops_email' ? (
+                        <>
+                          <label className="block text-xs text-slate-300">
+                            <span>Email Subject</span>
+                            <input
+                              type="text"
+                              value={emailSubject}
+                              disabled={inputsDisabled}
+                              onChange={(event) =>
+                                handleParameterChange(() =>
+                                  setEmailSubject(event.target.value),
+                                )
+                              }
+                              placeholder="Maintenance Notification"
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                            />
+                          </label>
+                          <label className="block text-xs text-slate-300">
+                            <span>Template</span>
+                            <select
+                              aria-label="Email Template"
+                              value={emailTemplateKey}
+                              disabled={inputsDisabled}
+                              onChange={(event) =>
+                                handleParameterChange(() =>
+                                  setEmailTemplateKey(
+                                    event.target.value as
+                                      | 'custom_plain'
+                                      | 'incident_notice'
+                                      | 'access_update'
+                                      | 'maintenance_window',
+                                  ),
+                                )
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
+                            >
+                              <option value="custom_plain">custom_plain</option>
+                              <option value="incident_notice">incident_notice</option>
+                              <option value="access_update">access_update</option>
+                              <option value="maintenance_window">maintenance_window</option>
+                            </select>
+                          </label>
+                          <label className="block text-xs text-slate-300 md:col-span-2">
+                            <span>Message Body (Plain Text)</span>
+                            <textarea
+                              rows={3}
+                              value={emailBodyText}
+                              disabled={inputsDisabled}
+                              onChange={(event) =>
+                                handleParameterChange(() =>
+                                  setEmailBodyText(event.target.value),
+                                )
+                              }
+                              placeholder="Exact approved message content..."
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                            />
+                          </label>
+                        </>
+                      ) : selectedTool.name !== 'reset_test_password' ? (
+                        <label className="block text-xs text-slate-300">
+                          <span>Resource Name</span>
+                          <input
+                            type="text"
+                            value={resourceName}
+                            disabled={inputsDisabled}
+                            onChange={(event) =>
+                              handleParameterChange(() =>
+                                setResourceName(event.target.value),
+                              )
+                            }
+                            placeholder="analytics-pg-replica"
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                          />
+                        </label>
+                      ) : (
+                        <label className="block text-xs text-slate-300">
+                          <span>Ticket Reference (optional)</span>
+                          <input
+                            type="text"
+                            value={ticketReference}
+                            disabled={inputsDisabled}
+                            onChange={(event) =>
+                              handleParameterChange(() =>
+                                setTicketReference(event.target.value),
+                              )
+                            }
+                            placeholder="INC-1042"
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                          />
+                        </label>
+                      )}
+
+                      {selectedTool.name === 'provision_test_access' ? (
+                        <>
+                          <label className="block text-xs text-slate-300">
+                            <span>Access Level</span>
+                            <select
+                              aria-label="Access Level"
+                              value={accessLevel}
+                              disabled={inputsDisabled}
+                              onChange={(event) =>
+                                handleParameterChange(() =>
+                                  setAccessLevel(
+                                    event.target.value as 'read_only' | 'standard',
+                                  ),
+                                )
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
+                            >
+                              <option value="read_only">read_only</option>
+                              <option value="standard">standard</option>
+                            </select>
+                          </label>
+
+                          <label className="block text-xs text-slate-300">
+                            <span>Duration Hours (1-720)</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={720}
+                              value={durationHours}
+                              disabled={inputsDisabled}
+                              onChange={(event) =>
+                                handleParameterChange(() =>
+                                  setDurationHours(Number(event.target.value)),
+                                )
+                              }
+                              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
+                            />
+                          </label>
+                        </>
+                      ) : null}
+                    </>
+                  )}
                 </div>
 
                 {selectedTool.requires_approval && eligibleApproval ? (
@@ -639,11 +815,20 @@ export function ExecutionSection({
                       }
                     />
                     <span>
-                      I confirm executing simulated write tool{' '}
-                      <strong>{selectedTool.name}</strong> and consuming
-                      approval {eligibleApproval.id.slice(0, 8)} once.
+                      {selectedTool.risk_classification === 'external_write'
+                        ? `I confirm executing REAL external operation ${selectedTool.name} with the exact approved arguments and consuming approval ${eligibleApproval.id.slice(0, 8)} once.`
+                        : `I confirm executing simulated write tool ${selectedTool.name} and consuming approval ${eligibleApproval.id.slice(0, 8)} once.`}
                     </span>
                   </label>
+                ) : null}
+
+                {!roleAllowedForSelectedTool ? (
+                  <p className="text-xs text-amber-300">
+                    {selectedTool.risk_classification === 'external_write' ||
+                    selectedTool.risk_classification === 'simulated_write'
+                      ? `Admin or Owner role is required to execute ${selectedTool.risk_classification} tools.`
+                      : 'Read-only Viewer role cannot execute operational tools.'}
+                  </p>
                 ) : null}
 
                 <div className="flex flex-wrap items-center gap-3">
@@ -651,6 +836,7 @@ export function ExecutionSection({
                     type="button"
                     disabled={
                       executing ||
+                      !roleAllowedForSelectedTool ||
                       isTerminalRequest ||
                       writeBlockedNoApproval ||
                       keyOutcomeState === 'conflict_blocked' ||
@@ -664,9 +850,11 @@ export function ExecutionSection({
                       ? 'Executing...'
                       : keyOutcomeState === 'uncertain_retryable'
                         ? 'Retry With Same Idempotency Key'
-                        : selectedTool.requires_approval
-                          ? 'Execute Simulated Write Tool'
-                          : 'Run Read-Only Diagnostic Tool'}
+                        : selectedTool.risk_classification === 'external_write'
+                          ? 'Execute External Write Tool'
+                          : selectedTool.requires_approval
+                            ? 'Execute Simulated Write Tool'
+                            : 'Run Read-Only Diagnostic Tool'}
                   </button>
                   {isTerminalRequest ? (
                     <span className="text-xs text-slate-400">
@@ -710,6 +898,14 @@ export function ExecutionSection({
 
                 {selectedDetail ? (
                   <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-xs">
+                    {selectedDetail.status === 'unknown_outcome' ? (
+                      <div className="rounded-lg border border-orange-500/40 bg-orange-950/30 p-3 text-orange-200">
+                        <strong>Unknown External Delivery Outcome:</strong>{' '}
+                        The external provider timed out after transmission. Do
+                        not resend automatically. Verify provider logs manually
+                        and create a new approval only if delivery did not occur.
+                      </div>
+                    ) : null}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
@@ -728,11 +924,16 @@ export function ExecutionSection({
                           </span>
                         ) : null}
                       </div>
-                      <span className="text-slate-400">
-                        Identity verified:{' '}
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                          selectedDetail.identity_verified
+                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                            : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                        }`}
+                      >
                         {selectedDetail.identity_verified
-                          ? 'Yes'
-                          : 'No (unverified MVP)'}
+                          ? 'Verified Identity'
+                          : 'Unverified Legacy Record'}
                       </span>
                     </div>
 
@@ -771,49 +972,47 @@ export function ExecutionSection({
                           Verify the original process is inactive before marking
                           interrupted.
                         </p>
-                        <div className="grid gap-2 md:grid-cols-2">
-                          <input
-                            type="text"
-                            value={recoveryOperator}
-                            onChange={(event) =>
-                              setRecoveryOperator(event.target.value)
-                            }
-                            placeholder="Operator label (unverified)"
-                            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-                          />
-                          <input
-                            type="text"
-                            value={recoveryComment}
-                            onChange={(event) =>
-                              setRecoveryComment(event.target.value)
-                            }
-                            placeholder="Recovery verification comment"
-                            className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
-                          />
-                        </div>
-                        <label className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={confirmProcessInactive}
-                            onChange={(event) =>
-                              setConfirmProcessInactive(event.target.checked)
-                            }
-                          />
-                          <span>
-                            I have verified the original execution process is no
-                            longer active.
-                          </span>
-                        </label>
-                        <button
-                          type="button"
-                          disabled={recovering}
-                          onClick={() => void handleMarkInterrupted()}
-                          className="rounded bg-amber-600 px-3 py-1.5 font-medium text-white hover:bg-amber-500 disabled:opacity-50"
-                        >
-                          {recovering
-                            ? 'Marking Interrupted...'
-                            : 'Mark Execution Interrupted'}
-                        </button>
+                        {canRecoverExecution ? (
+                          <>
+                            <input
+                              type="text"
+                              value={recoveryComment}
+                              onChange={(event) =>
+                                setRecoveryComment(event.target.value)
+                              }
+                              placeholder="Recovery verification comment"
+                              className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                            />
+                            <label className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={confirmProcessInactive}
+                                onChange={(event) =>
+                                  setConfirmProcessInactive(event.target.checked)
+                                }
+                              />
+                              <span>
+                                I have verified the original execution process is no
+                                longer active.
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={recovering}
+                              onClick={() => void handleMarkInterrupted()}
+                              className="rounded bg-amber-600 px-3 py-1.5 font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+                            >
+                              {recovering
+                                ? 'Marking Interrupted...'
+                                : 'Mark Execution Interrupted'}
+                            </button>
+                          </>
+                        ) : (
+                          <p className="text-amber-300/90">
+                            Admin or Owner role is required to mark stale
+                            executions interrupted.
+                          </p>
+                        )}
                       </div>
                     ) : null}
 
@@ -834,7 +1033,11 @@ export function ExecutionSection({
                               </strong>
                               {entry.actor_name ? (
                                 <span className="ml-2 text-slate-400">
-                                  by {entry.actor_name} (unverified)
+                                  by {entry.actor_name} (
+                                  {entry.identity_verified
+                                    ? 'Verified'
+                                    : 'Unverified Legacy'}
+                                  )
                                 </span>
                               ) : null}
                               {entry.message ? (

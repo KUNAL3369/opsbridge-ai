@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useOptionalAuth } from '../auth/AuthContext'
 import {
   deleteKnowledgeDocument,
   getKnowledgeDocument,
@@ -35,6 +36,9 @@ function formatDate(iso: string): string {
 }
 
 export function KnowledgePage() {
+  const { activeWorkspace, hasPermission } = useOptionalAuth()
+  const canUpload = hasPermission('knowledge:upload')
+  const canDelete = hasPermission('knowledge:delete')
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([])
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(0)
@@ -225,67 +229,71 @@ export function KnowledgePage() {
             with source attribution.
           </p>
         </div>
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
-          Local single-workspace MVP (authentication not yet enabled).
-        </p>
+        {activeWorkspace ? (
+          <p className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">
+            Workspace-isolated index: {activeWorkspace.workspace_name}
+          </p>
+        ) : null}
       </div>
 
-      <section
-        aria-labelledby="upload-heading"
-        className="rounded-xl border border-slate-800 bg-slate-900/70 p-6"
-      >
-        <h2 id="upload-heading" className="text-lg font-semibold text-white">
-          Upload Document
-        </h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Supported formats: PDF, DOCX, TXT. Maximum size: 10 MB.
-        </p>
+      {canUpload ? (
+        <section
+          aria-labelledby="upload-heading"
+          className="rounded-xl border border-slate-800 bg-slate-900/70 p-6"
+        >
+          <h2 id="upload-heading" className="text-lg font-semibold text-white">
+            Upload Document
+          </h2>
+          <p className="mt-1 text-xs text-slate-400">
+            Supported formats: PDF, DOCX, TXT. Maximum size: 10 MB.
+          </p>
 
-        <form onSubmit={handleUpload} className="mt-4 space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <label htmlFor="knowledge-file-input" className="sr-only">
-              Select knowledge document
-            </label>
-            <input
-              key={fileInputKey}
-              id="knowledge-file-input"
-              type="file"
-              accept=".pdf,.docx,.txt"
-              onChange={(event) => {
-                setUploadError(null)
-                setUploadSuccess(null)
-                setSelectedFile(event.target.files?.[0] ?? null)
-              }}
-              className="block w-full max-w-md text-sm text-slate-300 file:mr-3 file:rounded-lg file:border file:border-slate-700 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-100 hover:file:bg-slate-700"
-            />
-            <button
-              type="submit"
-              disabled={uploading}
-              className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {uploading ? 'Uploading & Indexing...' : 'Upload Document'}
-            </button>
-          </div>
-
-          {uploadError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-rose-500/40 bg-rose-950/40 p-3 text-sm text-rose-200"
-            >
-              {uploadError}
+          <form onSubmit={handleUpload} className="mt-4 space-y-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <label htmlFor="knowledge-file-input" className="sr-only">
+                Select knowledge document
+              </label>
+              <input
+                key={fileInputKey}
+                id="knowledge-file-input"
+                type="file"
+                accept=".pdf,.docx,.txt"
+                onChange={(event) => {
+                  setUploadError(null)
+                  setUploadSuccess(null)
+                  setSelectedFile(event.target.files?.[0] ?? null)
+                }}
+                className="block w-full max-w-md text-sm text-slate-300 file:mr-3 file:rounded-lg file:border file:border-slate-700 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-100 hover:file:bg-slate-700"
+              />
+              <button
+                type="submit"
+                disabled={uploading}
+                className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {uploading ? 'Uploading & Indexing...' : 'Upload Document'}
+              </button>
             </div>
-          )}
 
-          {uploadSuccess && (
-            <div
-              role="status"
-              className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-sm text-emerald-200"
-            >
-              {uploadSuccess}
-            </div>
-          )}
-        </form>
-      </section>
+            {uploadError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-500/40 bg-rose-950/40 p-3 text-sm text-rose-200"
+              >
+                {uploadError}
+              </div>
+            )}
+
+            {uploadSuccess && (
+              <div
+                role="status"
+                className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 p-3 text-sm text-emerald-200"
+              >
+                {uploadSuccess}
+              </div>
+            )}
+          </form>
+        </section>
+      ) : null}
 
       <section
         aria-labelledby="documents-heading"
@@ -434,16 +442,18 @@ export function KnowledgePage() {
                           >
                             Details
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDeleteError(null)
-                              setConfirmDeleteId(doc.id)
-                            }}
-                            className="rounded border border-rose-500/40 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-950/50"
-                          >
-                            Delete
-                          </button>
+                          {canDelete ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null)
+                                setConfirmDeleteId(doc.id)
+                              }}
+                              className="rounded border border-rose-500/40 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-950/50"
+                            >
+                              Delete
+                            </button>
+                          ) : null}
                         </div>
                       )}
                     </td>

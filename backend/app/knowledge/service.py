@@ -61,9 +61,18 @@ class KnowledgeStorageError(Exception):
     """Raised when local document storage and database state cannot be synchronized safely."""
 
 
-def resolve_safe_storage_path(storage_dir: Path, stored_filename: str) -> Path:
-    """Resolve a stored filename strictly inside storage_dir to prevent traversal."""
-    base_dir = storage_dir.resolve()
+def resolve_safe_storage_path(
+    storage_dir: Path,
+    stored_filename: str,
+    *,
+    workspace_id: uuid.UUID | None = None,
+) -> Path:
+    """Resolve a stored filename strictly inside storage_dir (optionally scoped by workspace_id)."""
+    base_dir = (
+        (storage_dir / str(workspace_id)).resolve()
+        if workspace_id is not None
+        else storage_dir.resolve()
+    )
     leaf = Path(stored_filename).name
     if not leaf or leaf != stored_filename:
         raise DocumentValidationError("Invalid storage filename.")
@@ -121,10 +130,17 @@ def _mark_document_failed(
     db: Session,
     document_id: uuid.UUID,
     error_message: str,
+    *,
+    workspace_id: uuid.UUID,
 ) -> None:
     """Record failed processing status and safe error without keeping partial chunks."""
     try:
-        doc = db.get(KnowledgeDocument, document_id)
+        doc = db.scalars(
+            select(KnowledgeDocument).where(
+                KnowledgeDocument.id == document_id,
+                KnowledgeDocument.workspace_id == workspace_id,
+            )
+        ).first()
         if doc is None:
             return
         doc.processing_status = KnowledgeProcessingStatus.FAILED
@@ -138,12 +154,13 @@ def _mark_document_failed(
 def process_uploaded_document(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     raw_bytes: bytes,
     original_filename: str,
     settings: Settings,
     embedding_service_factory: Callable[[], EmbeddingService],
 ) -> KnowledgeDocument:
-    """Validate, store, extract, chunk, embed, and persist an uploaded document."""
+    """Validate, store, extract, chunk, embed, and persist a workspace-scoped document."""
     sanitized_name = sanitize_filename(original_filename)
     file_type = validate_file_type(sanitized_name)
 
@@ -158,20 +175,26 @@ def process_uploaded_document(
     content_hash = hashlib.sha256(raw_bytes).hexdigest()
     existing_doc = db.execute(
         select(KnowledgeDocument).where(
+            KnowledgeDocument.workspace_id == workspace_id,
             KnowledgeDocument.content_hash == content_hash,
             KnowledgeDocument.processing_status != KnowledgeProcessingStatus.FAILED,
         )
     ).scalar_one_or_none()
     if existing_doc is not None:
         raise DuplicateKnowledgeDocumentError(
-            f"Document with identical content already exists (id: {existing_doc.id})."
+            f"Document with identical content already exists in this workspace (id: {existing_doc.id})."
         )
 
     document_id = uuid.uuid4()
     stored_filename = f"{document_id}.{file_type.value}"
     storage_dir = Path(settings.knowledge_storage_dir)
-    storage_dir.mkdir(parents=True, exist_ok=True)
-    target_path = resolve_safe_storage_path(storage_dir, stored_filename)
+    workspace_dir = storage_dir / str(workspace_id)
+    workspace_dir.mkdir(parents=True, exist_ok=True)
+    target_path = resolve_safe_storage_path(
+        storage_dir,
+        stored_filename,
+        workspace_id=workspace_id,
+    )
 
     try:
         target_path.write_bytes(raw_bytes)
@@ -181,6 +204,7 @@ def process_uploaded_document(
 
     document = KnowledgeDocument(
         id=document_id,
+        workspace_id=workspace_id,
         filename=stored_filename,
         original_filename=sanitized_name,
         file_type=file_type,
@@ -241,6 +265,7 @@ def process_uploaded_document(
 
         chunk_models = [
             KnowledgeChunk(
+                workspace_id=workspace_id,
                 document_id=document.id,
                 chunk_index=chunk.chunk_index,
                 content=chunk.content,
@@ -264,7 +289,7 @@ def process_uploaded_document(
         UnsupportedDocumentError,
     ) as exc:
         db.rollback()
-        _mark_document_failed(db, document.id, str(exc))
+        _mark_document_failed(db, document.id, str(exc), workspace_id=workspace_id)
         raise
     except (
         EmbeddingIndexMismatchError,
@@ -274,7 +299,7 @@ def process_uploaded_document(
         EmbeddingProviderError,
     ) as exc:
         db.rollback()
-        _mark_document_failed(db, document.id, str(exc))
+        _mark_document_failed(db, document.id, str(exc), workspace_id=workspace_id)
         raise
     except SQLAlchemyError:
         db.rollback()
@@ -282,6 +307,7 @@ def process_uploaded_document(
             db,
             document.id,
             "Database error while persisting document chunks.",
+            workspace_id=workspace_id,
         )
         raise
 
@@ -289,12 +315,13 @@ def process_uploaded_document(
 def list_documents(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     status: KnowledgeProcessingStatus | None = None,
 ) -> tuple[list[KnowledgeDocument], int]:
-    """Return paginated knowledge documents ordered newest first."""
-    filters = []
+    """Return paginated workspace knowledge documents ordered newest first."""
+    filters = [KnowledgeDocument.workspace_id == workspace_id]
     if status is not None:
         filters.append(KnowledgeDocument.processing_status == status)
 
@@ -319,9 +346,16 @@ def list_documents(
 def get_document_by_id(
     db: Session,
     document_id: uuid.UUID,
+    *,
+    workspace_id: uuid.UUID,
 ) -> KnowledgeDocument:
-    """Fetch a knowledge document by UUID or raise KnowledgeDocumentNotFoundError."""
-    record = db.get(KnowledgeDocument, document_id)
+    """Fetch a workspace-scoped knowledge document by UUID or raise KnowledgeDocumentNotFoundError."""
+    record = db.scalars(
+        select(KnowledgeDocument).where(
+            KnowledgeDocument.id == document_id,
+            KnowledgeDocument.workspace_id == workspace_id,
+        )
+    ).first()
     if record is None:
         raise KnowledgeDocumentNotFoundError(
             f"Knowledge document {document_id} not found."
@@ -333,13 +367,22 @@ def delete_document_by_id(
     db: Session,
     document_id: uuid.UUID,
     *,
+    workspace_id: uuid.UUID,
     settings: Settings,
 ) -> None:
-    """Atomically delete document DB rows and local file without silent split-brain."""
-    record = get_document_by_id(db, document_id)
+    """Atomically delete workspace document DB rows and local file without silent split-brain."""
+    record = get_document_by_id(db, document_id, workspace_id=workspace_id)
     stored_filename = record.filename
     storage_dir = Path(settings.knowledge_storage_dir)
-    target_path = resolve_safe_storage_path(storage_dir, stored_filename)
+    target_path = resolve_safe_storage_path(
+        storage_dir,
+        stored_filename,
+        workspace_id=workspace_id,
+    )
+    if not target_path.exists():
+        legacy_path = resolve_safe_storage_path(storage_dir, stored_filename)
+        if legacy_path.exists():
+            target_path = legacy_path
     staged_path = target_path.with_name(f"{target_path.name}.deleting")
 
     file_staged = False
@@ -386,10 +429,11 @@ def search_knowledge(
     db: Session,
     payload: KnowledgeSearchRequest,
     *,
+    workspace_id: uuid.UUID,
     settings: Settings,
     embedding_service_factory: Callable[[], EmbeddingService],
 ) -> tuple[list[RetrievedChunk], int, float]:
-    """Embed query text and retrieve matching grounded chunks from PostgreSQL."""
+    """Embed query text and retrieve matching grounded chunks within one workspace."""
     top_k = (
         payload.top_k
         if payload.top_k is not None
@@ -412,6 +456,7 @@ def search_knowledge(
 
     results = search_knowledge_chunks(
         db,
+        workspace_id=workspace_id,
         query_embedding=query_vector,
         top_k=top_k,
         min_similarity=min_similarity,

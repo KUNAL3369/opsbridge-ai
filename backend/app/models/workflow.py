@@ -8,7 +8,10 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
+    Index,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
     text,
@@ -51,16 +54,50 @@ class RequestWorkflowRun(Base):
     """Persisted record of an OPS-006 LangGraph recommendation workflow execution."""
 
     __tablename__ = "request_workflow_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["request_id", "workspace_id"],
+            ["requests.id", "requests.workspace_id"],
+            name="fk_request_workflow_runs_request_workspace",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "id",
+            "workspace_id",
+            name="uq_request_workflow_runs_id_workspace",
+        ),
+        UniqueConstraint(
+            "id",
+            "request_id",
+            "workspace_id",
+            name="uq_request_workflow_runs_id_req_workspace",
+        ),
+        Index(
+            "ix_request_workflow_runs_workspace_request",
+            "workspace_id",
+            "request_id",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     request_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("requests.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    correlation_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
         index=True,
     )
     workflow_status: Mapped[WorkflowRunStatus] = mapped_column(

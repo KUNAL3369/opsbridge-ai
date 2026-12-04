@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { listRequests } from '../api/requests'
+import { useOptionalAuth } from '../auth/AuthContext'
 import { PriorityBadge, StatusBadge } from '../components/StatusBadge'
 import {
   CATEGORY_LABELS,
@@ -25,6 +26,8 @@ function formatDate(iso: string): string {
 }
 
 export function RequestsPage({ onNavigate }: RequestsPageProps) {
+  const { hasPermission } = useOptionalAuth()
+  const canCreateRequest = hasPermission('request:create')
   const [items, setItems] = useState<OperationalRequest[]>([])
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(0)
@@ -107,13 +110,15 @@ export function RequestsPage({ onNavigate }: RequestsPageProps) {
             Browse, filter, and inspect submitted requests.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('/requests/new')}
-          className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400"
-        >
-          New Request
-        </button>
+        {canCreateRequest ? (
+          <button
+            type="button"
+            onClick={() => onNavigate('/requests/new')}
+            className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400"
+          >
+            New Request
+          </button>
+        ) : null}
       </div>
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">

@@ -49,6 +49,7 @@ from app.workflow.prompts import (
     build_recommendation_prompt,
 )
 from app.workflow.schemas import WorkflowEvidenceSource
+from tests.conftest import ensure_default_workspace
 
 
 class StubWorkflowLLMProvider(LLMProvider):
@@ -139,13 +140,16 @@ def _make_embedding_service(
 def _create_sample_request(
     db: Session,
     *,
+    workspace_id: uuid.UUID | None = None,
     title: str = "Provision production PostgreSQL read replica access",
     description: str = (
         "Analytics service needs read-only credentials to production PostgreSQL "
         "reporting replica with SOC2 manager sign-off attached."
     ),
 ) -> Request:
+    resolved_ws = workspace_id or ensure_default_workspace(db).id
     record = Request(
+        workspace_id=resolved_ws,
         title=title,
         description=description,
         category=RequestCategory.GENERAL_OPERATIONS,
@@ -161,6 +165,7 @@ def _create_sample_request(
 def _seed_knowledge_chunk(
     db: Session,
     *,
+    workspace_id: uuid.UUID | None = None,
     content: str = (
         "Database Access Policy: Read-only production replica access requires "
         "documented manager approval and least-privilege role assignment."
@@ -172,6 +177,7 @@ def _seed_knowledge_chunk(
     dimensions: int = 1536,
     embedding_vector: list[float] | None = None,
 ) -> tuple[KnowledgeDocument, KnowledgeChunk]:
+    resolved_ws = workspace_id or ensure_default_workspace(db).id
     meta = db.get(KnowledgeIndexMetadata, 1)
     if meta is None:
         meta = KnowledgeIndexMetadata(
@@ -184,6 +190,7 @@ def _seed_knowledge_chunk(
         db.flush()
 
     doc = KnowledgeDocument(
+        workspace_id=resolved_ws,
         filename=f"{uuid.uuid4()}.pdf",
         original_filename=original_filename,
         file_type=KnowledgeFileType.PDF,
@@ -197,6 +204,7 @@ def _seed_knowledge_chunk(
     db.flush()
 
     chunk = KnowledgeChunk(
+        workspace_id=resolved_ws,
         document_id=doc.id,
         chunk_index=0,
         page_number=page_number,

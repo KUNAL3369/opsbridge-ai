@@ -2,6 +2,7 @@ from app.auth.dependencies import (
     clear_auth_cookies,
     get_current_session,
     get_workspace_membership_context,
+    get_workspace_mutation_context,
     require_authenticated_mutation,
     set_auth_cookies,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "create_workspace_for_user",
     "get_current_session",
     "get_workspace_membership_context",
+    "get_workspace_mutation_context",
     "logout_session",
     "require_authenticated_mutation",
     "resolve_authenticated_session",

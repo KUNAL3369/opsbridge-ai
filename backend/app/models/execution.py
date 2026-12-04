@@ -4,11 +4,13 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DDL,
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -30,15 +32,17 @@ class ToolRiskLevel(str, enum.Enum):
 
     READ_ONLY = "read_only"
     SIMULATED_WRITE = "simulated_write"
+    EXTERNAL_WRITE = "external_write"
 
 
 class ExecutionStatus(str, enum.Enum):
-    """Lifecycle states for controlled OPS-008 tool execution records."""
+    """Lifecycle states for controlled OPS-008 / OPS-010 tool execution records."""
 
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
+    UNKNOWN_OUTCOME = "unknown_outcome"
 
 
 class ExecutionAuditEventType(str, enum.Enum):
@@ -48,6 +52,7 @@ class ExecutionAuditEventType(str, enum.Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
+    UNKNOWN_OUTCOME = "unknown_outcome"
 
 
 def _enum_values(enum_cls: type[enum.Enum]) -> list[str]:
@@ -59,24 +64,52 @@ class ToolExecution(Base):
 
     __tablename__ = "tool_executions"
     __table_args__ = (
-        UniqueConstraint("idempotency_key", name="uq_tool_executions_idempotency_key"),
+        UniqueConstraint(
+            "workspace_id",
+            "idempotency_key",
+            name="uq_tool_executions_workspace_idempotency_key",
+        ),
+        UniqueConstraint(
+            "id",
+            "request_id",
+            "workspace_id",
+            name="uq_tool_executions_id_req_ws",
+        ),
         Index(
             "uq_tool_executions_approval_id",
             "approval_id",
             unique=True,
             postgresql_where=text("approval_id IS NOT NULL"),
         ),
+        ForeignKeyConstraint(
+            ["request_id", "workspace_id"],
+            ["requests.id", "requests.workspace_id"],
+            name="fk_tool_executions_request_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["approval_id", "request_id", "workflow_run_id", "workspace_id"],
+            [
+                "approval_requests.id",
+                "approval_requests.request_id",
+                "approval_requests.workflow_run_id",
+                "approval_requests.workspace_id",
+            ],
+            name="fk_tool_executions_approval_req_run_ws",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint(
             "(tool_risk = 'read_only' AND approval_id IS NULL AND workflow_run_id IS NULL) OR "
-            "(tool_risk = 'simulated_write' AND approval_id IS NOT NULL AND workflow_run_id IS NOT NULL)",
+            "(tool_risk IN ('simulated_write', 'external_write') AND approval_id IS NOT NULL AND workflow_run_id IS NOT NULL)",
             name="risk_approval_consistency",
         ),
         CheckConstraint(
             "(status = 'running' AND started_at IS NOT NULL AND completed_at IS NULL) OR "
-            "(status IN ('succeeded', 'failed', 'interrupted') AND started_at IS NOT NULL AND completed_at IS NOT NULL)",
+            "(status IN ('succeeded', 'failed', 'interrupted', 'unknown_outcome') AND started_at IS NOT NULL AND completed_at IS NOT NULL)",
             name="lifecycle_timestamps",
         ),
         Index("ix_tool_executions_request_id_created_at", "request_id", "created_at"),
+        Index("ix_tool_executions_workspace_request", "workspace_id", "request_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -84,20 +117,23 @@ class ToolExecution(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     request_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("requests.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     approval_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("approval_requests.id", ondelete="RESTRICT"),
         nullable=True,
     )
     workflow_run_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("request_workflow_runs.id", ondelete="RESTRICT"),
         nullable=True,
     )
     tool_name: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
@@ -136,6 +172,18 @@ class ToolExecution(Base):
         nullable=True,
     )
     executed_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    executed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    identity_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     correlation_id: Mapped[uuid.UUID] = mapped_column(
@@ -173,10 +221,35 @@ class ExecutionAuditLog(Base):
 
     __tablename__ = "execution_audit_logs"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["execution_id", "request_id", "workspace_id"],
+            [
+                "tool_executions.id",
+                "tool_executions.request_id",
+                "tool_executions.workspace_id",
+            ],
+            name="fk_execution_audit_logs_exec_req_ws",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["approval_id", "request_id", "workspace_id"],
+            [
+                "approval_requests.id",
+                "approval_requests.request_id",
+                "approval_requests.workspace_id",
+            ],
+            name="fk_execution_audit_logs_approval_req_ws",
+            ondelete="RESTRICT",
+        ),
         Index(
             "ix_execution_audit_logs_execution_id_created_at",
             "execution_id",
             "created_at",
+        ),
+        Index(
+            "ix_execution_audit_logs_workspace_execution",
+            "workspace_id",
+            "execution_id",
         ),
     )
 
@@ -185,21 +258,24 @@ class ExecutionAuditLog(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     execution_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("tool_executions.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     request_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("requests.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     approval_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("approval_requests.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
     )
@@ -237,6 +313,18 @@ class ExecutionAuditLog(Base):
         nullable=False,
     )
     actor_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    identity_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -261,8 +349,67 @@ FOR EACH ROW
 EXECUTE FUNCTION prevent_execution_audit_log_mutation();
 """
 
+EXECUTION_AUDIT_APPROVAL_INTEGRITY_TRIGGER_SQL = """
+CREATE OR REPLACE FUNCTION validate_execution_audit_log_approval()
+RETURNS TRIGGER AS $$
+DECLARE
+    parent_approval_id uuid;
+BEGIN
+    SELECT approval_id
+    INTO parent_approval_id
+    FROM tool_executions
+    WHERE id = NEW.execution_id
+      AND request_id = NEW.request_id
+      AND workspace_id = NEW.workspace_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION
+            'execution_audit_logs references unknown or mismatched tool_execution'
+            USING ERRCODE = '23503';
+    END IF;
+
+    IF NEW.approval_id IS DISTINCT FROM parent_approval_id THEN
+        RAISE EXCEPTION
+            'execution_audit_logs.approval_id must match parent tool_executions.approval_id'
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_execution_audit_log_approval ON execution_audit_logs;
+CREATE TRIGGER trg_validate_execution_audit_log_approval
+BEFORE INSERT ON execution_audit_logs
+FOR EACH ROW
+EXECUTE FUNCTION validate_execution_audit_log_approval();
+
+CREATE OR REPLACE FUNCTION prevent_tool_execution_approval_drift()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.approval_id IS DISTINCT FROM OLD.approval_id THEN
+        RAISE EXCEPTION
+            'tool_executions.approval_id is immutable once created'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_prevent_tool_execution_approval_drift ON tool_executions;
+CREATE TRIGGER trg_prevent_tool_execution_approval_drift
+BEFORE UPDATE OF approval_id ON tool_executions
+FOR EACH ROW
+EXECUTE FUNCTION prevent_tool_execution_approval_drift();
+"""
+
 event.listen(
     ExecutionAuditLog.__table__,
     "after_create",
     DDL(EXECUTION_AUDIT_TRIGGER_SQL).execute_if(dialect="postgresql"),
+)
+event.listen(
+    ExecutionAuditLog.__table__,
+    "after_create",
+    DDL(EXECUTION_AUDIT_APPROVAL_INTEGRITY_TRIGGER_SQL).execute_if(dialect="postgresql"),
 )

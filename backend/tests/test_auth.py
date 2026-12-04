@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.auth import security as auth_security
 from app.auth.bootstrap import bootstrap_initial_owner, main as bootstrap_main
 from app.auth.dependencies import get_workspace_membership_context
-from app.auth.security import hash_token, login_ip_rate_limiter, verify_password
+from app.auth.security import hash_token, login_ip_rate_limiter, postgres_rate_limiter, verify_password
 from app.auth.service import (
     AuthServiceError,
     WorkspaceAccessError,
@@ -35,8 +35,8 @@ def reset_rate_limiter() -> Generator[None, None, None]:
 
 
 @pytest.fixture
-def auth_client(request_client: TestClient) -> Generator[TestClient, None, None]:
-    yield request_client
+def auth_client(unauthenticated_client: TestClient) -> Generator[TestClient, None, None]:
+    yield unauthenticated_client
     fastapi_app.dependency_overrides.clear()
 
 
@@ -153,11 +153,20 @@ def test_login_opaque_sessions_cookie_flags_and_production_settings(
     ).first()
     assert old_row is not None and old_row.revoked_at is not None
 
-    # Production settings enforce Secure cookies
-    prod_settings = Settings(app_env="production")
+    # Production settings enforce Secure cookies and explicit DB/CORS/Host settings
+    prod_settings = Settings(
+        app_env="production",
+        postgres_password="Prod-Strong-DB-Password-99!",
+        database_url="postgresql+psycopg://opsbridge:Prod-Strong-DB-Password-99!@db:5432/opsbridge",
+    )
     assert prod_settings.effective_session_cookie_secure is True
     with pytest.raises(ValueError, match="session_cookie_secure"):
-        Settings(app_env="production", session_cookie_secure=False)
+        Settings(
+            app_env="production",
+            session_cookie_secure=False,
+            postgres_password="Prod-Strong-DB-Password-99!",
+            database_url="postgresql+psycopg://opsbridge:Prod-Strong-DB-Password-99!@db:5432/opsbridge",
+        )
 
     # Production app response emits Secure flag on session & CSRF cookies
     prod_app = create_app()
@@ -238,6 +247,7 @@ def test_unknown_user_timing_mitigation_lockout_and_no_enumeration(
 
     # 5) IP rate limit triggers 429 after 20 attempts in window
     login_ip_rate_limiter.reset()
+    postgres_rate_limiter.reset(db_session.get_bind())
     for i in range(20):
         res = _login(auth_client, email=f"probe{i}@example.com", password="WrongPassword-123!")
         assert res.status_code == 401

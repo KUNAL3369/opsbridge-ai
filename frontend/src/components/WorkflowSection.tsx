@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError } from '../api/client'
+import { useOptionalAuth } from '../auth/AuthContext'
 import {
   getLatestRequestWorkflow,
   runRequestWorkflow,
@@ -54,6 +55,8 @@ export function WorkflowSection({
   requestId,
   onWorkflowRunChange,
 }: WorkflowSectionProps) {
+  const { hasPermission } = useOptionalAuth()
+  const canRunWorkflow = hasPermission('workflow:run')
   const [workflowRun, setWorkflowRun] = useState<WorkflowRunResponse | null>(null)
   const [initialLoading, setInitialLoading] = useState(true)
   const [running, setRunning] = useState(false)
@@ -153,18 +156,24 @@ export function WorkflowSection({
             </select>
           </label>
 
-          <button
-            type="button"
-            onClick={() => void handleRunWorkflow()}
-            disabled={running || initialLoading}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {running
-              ? 'Running Workflow...'
-              : workflowRun
-                ? 'Re-run AI Operations Assistant'
-                : 'Run AI Operations Assistant'}
-          </button>
+          {canRunWorkflow ? (
+            <button
+              type="button"
+              onClick={() => void handleRunWorkflow()}
+              disabled={running || initialLoading}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {running
+                ? 'Running Workflow...'
+                : workflowRun
+                  ? 'Re-run AI Operations Assistant'
+                  : 'Run AI Operations Assistant'}
+            </button>
+          ) : (
+            <span className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs text-slate-400">
+              Read-only role (cannot run workflow)
+            </span>
+          )}
         </div>
       </div>
 

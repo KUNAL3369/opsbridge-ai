@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { analyzeRequest, getRequest, updateRequest } from '../api/requests'
+import { useOptionalAuth } from '../auth/AuthContext'
 import { ApprovalSection } from '../components/ApprovalSection'
 import { ExecutionSection } from '../components/ExecutionSection'
 import { PriorityBadge, StatusBadge } from '../components/StatusBadge'
+import { WorkflowPipeline } from '../components/WorkflowPipeline'
 import { WorkflowSection } from '../components/WorkflowSection'
 import type { ApprovalSummary } from '../types/approval'
 import type { WorkflowRunResponse } from '../types/workflow'
@@ -44,6 +46,9 @@ export function RequestDetailPage({
   initialNotice = null,
   onNavigate,
 }: RequestDetailPageProps) {
+  const { hasPermission } = useOptionalAuth()
+  const canUpdateRequest = hasPermission('request:update')
+  const canAnalyzeRequest = hasPermission('request:analyze')
   const [record, setRecord] = useState<OperationalRequest | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -284,14 +289,20 @@ export function RequestDetailPage({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleAnalyze()}
-            disabled={analyzing}
-            className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3.5 py-1.5 text-sm font-semibold text-sky-300 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {analyzeButtonLabel}
-          </button>
+          {canAnalyzeRequest ? (
+            <button
+              type="button"
+              onClick={() => void handleAnalyze()}
+              disabled={analyzing}
+              className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3.5 py-1.5 text-sm font-semibold text-sky-300 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {analyzeButtonLabel}
+            </button>
+          ) : (
+            <span className="text-xs text-slate-400">
+              Read-only role (analysis disabled)
+            </span>
+          )}
         </div>
 
         <p className="mt-2 text-xs text-slate-400">
@@ -377,6 +388,10 @@ export function RequestDetailPage({
               {STATUS_LABELS[record.status]}
             </span>{' '}
             and cannot be modified further.
+          </p>
+        ) : !canUpdateRequest ? (
+          <p className="mt-2 text-sm text-slate-400">
+            Your workspace role is read-only and cannot modify this request.
           </p>
         ) : (
           <form onSubmit={handleUpdate} className="mt-4 space-y-4">
@@ -505,6 +520,11 @@ export function RequestDetailPage({
         )}
       </div>
 
+      <WorkflowPipeline
+        workflowRun={latestWorkflowRun}
+        approvals={approvals}
+      />
+
       <WorkflowSection
         requestId={record.id}
         onWorkflowRunChange={setLatestWorkflowRun}
@@ -513,6 +533,7 @@ export function RequestDetailPage({
       <ApprovalSection
         requestId={record.id}
         requestStatus={record.status}
+        requestCreatedByUserId={record.created_by_user_id ?? null}
         latestWorkflowRun={latestWorkflowRun}
         onApprovalsChange={setApprovals}
       />

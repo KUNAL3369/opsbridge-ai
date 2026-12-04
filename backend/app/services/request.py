@@ -83,9 +83,17 @@ def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def create_request(db: Session, payload: RequestCreate) -> Request:
-    """Create and persist a new request in PostgreSQL within a transaction."""
+def create_request(
+    db: Session,
+    payload: RequestCreate,
+    *,
+    workspace_id: uuid.UUID,
+    created_by_user_id: uuid.UUID | None = None,
+) -> Request:
+    """Create and persist a new request in PostgreSQL within a workspace."""
     record = Request(
+        workspace_id=workspace_id,
+        created_by_user_id=created_by_user_id,
         title=payload.title,
         description=payload.description,
         category=payload.category,
@@ -102,9 +110,19 @@ def create_request(db: Session, payload: RequestCreate) -> Request:
     return record
 
 
-def get_request_by_id(db: Session, request_id: uuid.UUID) -> Request:
-    """Fetch a single request by UUID or raise RequestNotFoundError."""
-    record = db.get(Request, request_id)
+def get_request_by_id(
+    db: Session,
+    request_id: uuid.UUID,
+    *,
+    workspace_id: uuid.UUID,
+) -> Request:
+    """Fetch a single workspace-scoped request by UUID or raise RequestNotFoundError."""
+    record = db.scalars(
+        select(Request).where(
+            Request.id == request_id,
+            Request.workspace_id == workspace_id,
+        )
+    ).first()
     if record is None:
         raise RequestNotFoundError(f"Request {request_id} not found")
     return record
@@ -113,6 +131,7 @@ def get_request_by_id(db: Session, request_id: uuid.UUID) -> Request:
 def list_requests(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     status: RequestStatus | None = None,
@@ -120,8 +139,8 @@ def list_requests(
     priority: RequestPriority | None = None,
     search: str | None = None,
 ) -> tuple[list[Request], int]:
-    """Return paginated requests ordered newest first alongside total count."""
-    filters = []
+    """Return paginated workspace requests ordered newest first alongside total count."""
+    filters = [Request.workspace_id == workspace_id]
     if status is not None:
         filters.append(Request.status == status)
     if category is not None:
@@ -158,9 +177,11 @@ def update_request(
     db: Session,
     request_id: uuid.UUID,
     payload: RequestUpdate,
+    *,
+    workspace_id: uuid.UUID,
 ) -> Request:
-    """Update allowed fields on a request while enforcing lifecycle policy."""
-    record = get_request_by_id(db, request_id)
+    """Update allowed fields on a workspace request while enforcing lifecycle policy."""
+    record = get_request_by_id(db, request_id, workspace_id=workspace_id)
 
     if record.status in TERMINAL_STATUSES:
         raise TerminalRequestError(
@@ -186,10 +207,20 @@ def update_request(
     return record
 
 
-def _record_failed_analysis_status(db: Session, request_id: uuid.UUID) -> None:
+def _record_failed_analysis_status(
+    db: Session,
+    request_id: uuid.UUID,
+    *,
+    workspace_id: uuid.UUID,
+) -> None:
     """Record failed AI status in an isolated transaction without touching prior results."""
     try:
-        target = db.get(Request, request_id)
+        target = db.scalars(
+            select(Request).where(
+                Request.id == request_id,
+                Request.workspace_id == workspace_id,
+            )
+        ).first()
         if target is None:
             return
         target.ai_analysis_status = AIAnalysisStatus.FAILED
@@ -202,9 +233,11 @@ def analyze_request_by_id(
     db: Session,
     request_id: uuid.UUID,
     ai_service_factory: Callable[[], AIAnalysisService],
+    *,
+    workspace_id: uuid.UUID,
 ) -> Request:
-    """Analyze a request with AI and persist validated analysis fields only."""
-    record = get_request_by_id(db, request_id)
+    """Analyze a workspace request with AI and persist validated analysis fields only."""
+    record = get_request_by_id(db, request_id, workspace_id=workspace_id)
 
     try:
         ai_service = ai_service_factory()
@@ -218,7 +251,7 @@ def analyze_request_by_id(
         LLMTimeoutError,
         LLMProviderError,
     ):
-        _record_failed_analysis_status(db, record.id)
+        _record_failed_analysis_status(db, record.id, workspace_id=workspace_id)
         raise
 
     record.ai_summary = analysis.summary
@@ -233,7 +266,7 @@ def analyze_request_by_id(
         db.refresh(record)
     except SQLAlchemyError:
         db.rollback()
-        _record_failed_analysis_status(db, request_id)
+        _record_failed_analysis_status(db, request_id, workspace_id=workspace_id)
         raise
 
     return record

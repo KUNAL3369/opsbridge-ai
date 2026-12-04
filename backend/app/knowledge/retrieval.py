@@ -28,12 +28,13 @@ class RetrievedChunk:
 def search_knowledge_chunks(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     query_embedding: list[float],
     top_k: int,
     min_similarity: float,
     document_ids: list[uuid.UUID] | None = None,
 ) -> list[RetrievedChunk]:
-    """Perform pgvector cosine similarity search over completed knowledge documents."""
+    """Perform workspace-scoped pgvector cosine similarity search over completed chunks."""
     if len(query_embedding) != EMBEDDING_VECTOR_DIMENSIONS:
         raise ValueError(
             f"Query embedding dimension {len(query_embedding)} does not match "
@@ -47,6 +48,8 @@ def search_knowledge_chunks(
     similarity_expr = 1.0 - distance_expr
 
     filters = [
+        KnowledgeDocument.workspace_id == workspace_id,
+        KnowledgeChunk.workspace_id == workspace_id,
         KnowledgeDocument.processing_status == KnowledgeProcessingStatus.COMPLETED,
         similarity_expr >= min_similarity,
     ]

@@ -79,7 +79,9 @@ class WorkflowRunResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    workspace_id: uuid.UUID
     request_id: uuid.UUID
+    correlation_id: uuid.UUID | None = None
     workflow_status: WorkflowRunStatus
     analysis_summary: str | None = None
     suggested_category: RequestCategory | None = None

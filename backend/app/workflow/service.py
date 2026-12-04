@@ -37,13 +37,15 @@ def run_request_workflow(
     db: Session,
     *,
     request_id: uuid.UUID,
+    workspace_id: uuid.UUID,
     settings: Settings,
     llm_provider_factory: Callable[[], LLMProvider],
     embedding_service_factory: Callable[[], EmbeddingService],
     top_k: int | None = None,
     min_similarity: float | None = None,
+    correlation_id: uuid.UUID | None = None,
 ) -> WorkflowRunResponse:
-    """Execute the OPS-006 LangGraph workflow and return the persisted run."""
+    """Execute the OPS-006 LangGraph workflow within a single workspace and return the persisted run."""
     resolved_top_k = (
         top_k if top_k is not None else settings.knowledge_search_top_k_default
     )
@@ -71,7 +73,9 @@ def run_request_workflow(
     compiled_graph = build_workflow_graph(nodes)
     raw_final_state = compiled_graph.invoke(
         WorkflowState(
+            workspace_id=workspace_id,
             request_id=request_id,
+            correlation_id=correlation_id or uuid.uuid4(),
             top_k=resolved_top_k,
             min_similarity=resolved_min_similarity,
         )
@@ -93,7 +97,8 @@ def run_request_workflow(
         )
 
     stmt = select(RequestWorkflowRun).where(
-        RequestWorkflowRun.id == final_state.workflow_run_id
+        RequestWorkflowRun.id == final_state.workflow_run_id,
+        RequestWorkflowRun.workspace_id == workspace_id,
     )
     persisted = db.scalars(stmt).first()
     if persisted is None:
@@ -109,12 +114,16 @@ def get_latest_request_workflow(
     db: Session,
     *,
     request_id: uuid.UUID,
+    workspace_id: uuid.UUID,
 ) -> WorkflowRunResponse:
-    """Return the latest persisted workflow run for an existing request."""
-    get_request_by_id(db, request_id)
+    """Return the latest persisted workflow run for an existing workspace request."""
+    get_request_by_id(db, request_id, workspace_id=workspace_id)
     stmt = (
         select(RequestWorkflowRun)
-        .where(RequestWorkflowRun.request_id == request_id)
+        .where(
+            RequestWorkflowRun.request_id == request_id,
+            RequestWorkflowRun.workspace_id == workspace_id,
+        )
         .order_by(
             desc(
                 func.coalesce(

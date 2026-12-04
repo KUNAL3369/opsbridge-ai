@@ -22,6 +22,11 @@ from app.execution.service import (
 from app.execution.tools import ExecutionContext, ProvisionTestAccessOutput
 from app.main import app as fastapi_app
 from app.models.approval import ApprovalAuditLog, ApprovalRequest, ApprovalStatus
+from app.models.auth import WorkspaceRole
+from tests.conftest import (
+    create_actor_context_for_workspace,
+    ensure_default_workspace,
+)
 from app.models.execution import (
     ExecutionAuditEventType,
     ExecutionAuditLog,
@@ -61,13 +66,15 @@ def execution_client(request_client: TestClient) -> Generator[TestClient, None, 
 def _create_approved_request_bundle(
     db: Session,
     *,
+    workspace_id: uuid.UUID | None = None,
     request_status: RequestStatus = RequestStatus.SUBMITTED,
     approval_status: ApprovalStatus = ApprovalStatus.APPROVED,
 ) -> tuple[Request, RequestWorkflowRun, ApprovalRequest]:
-    req = _create_request(db, status=request_status)
-    run = _create_workflow_run(db, request_id=req.id)
+    req = _create_request(db, workspace_id=workspace_id, status=request_status)
+    run = _create_workflow_run(db, request_id=req.id, workspace_id=req.workspace_id)
     now = datetime.now(UTC)
     approval = ApprovalRequest(
+        workspace_id=req.workspace_id,
         request_id=req.id,
         workflow_run_id=run.id,
         status=approval_status,
@@ -94,11 +101,26 @@ def test_tool_registry_endpoints_and_no_unenforced_timeouts(
     tools = {t["name"]: t for t in list_res.json()}
     assert set(tools.keys()) == {
         "check_user_access",
+        "check_whatsapp_device_health",
         "provision_test_access",
         "reset_test_password",
+        "send_ops_email",
+        "send_whatsapp_ops_alert",
     }
     for metadata in tools.values():
         assert "timeout_seconds" not in metadata
+    assert tools["check_user_access"]["enabled"] is True
+    assert tools["provision_test_access"]["enabled"] is True
+    assert tools["reset_test_password"]["enabled"] is True
+    assert tools["send_ops_email"]["risk_classification"] == "external_write"
+    assert tools["send_ops_email"]["requires_approval"] is True
+    assert tools["send_ops_email"]["enabled"] is False
+    assert tools["send_whatsapp_ops_alert"]["risk_classification"] == "external_write"
+    assert tools["send_whatsapp_ops_alert"]["requires_approval"] is True
+    assert tools["send_whatsapp_ops_alert"]["enabled"] is False
+    assert tools["check_whatsapp_device_health"]["risk_classification"] == "read_only"
+    assert tools["check_whatsapp_device_health"]["requires_approval"] is False
+    assert tools["check_whatsapp_device_health"]["enabled"] is False
     assert tools["check_user_access"]["risk_classification"] == "read_only"
     assert tools["check_user_access"]["requires_approval"] is False
     assert tools["provision_test_access"]["risk_classification"] == "simulated_write"
@@ -161,7 +183,6 @@ def test_read_only_execution_lifecycle_audit_idempotency_and_no_approval_consump
                 "user_email": "existing.user@example.com",
                 "resource_name": "analytics-pg",
             },
-            "executed_by": "ops-readonly-1",
         },
     )
     assert ro_res.status_code == 201
@@ -170,13 +191,15 @@ def test_read_only_execution_lifecycle_audit_idempotency_and_no_approval_consump
     assert body["status"] == "succeeded"
     assert body["approval_id"] is None
     assert body["workflow_run_id"] is None
-    assert body["identity_verified"] is False
+    assert body["identity_verified"] is True
+    assert body["executed_by_user_id"] is not None
     assert body["duration_ms"] >= 0
     assert body["output_payload"]["simulated"] is True
     assert body["output_payload"]["access_status"] == "granted"
     assert [e["event_type"] for e in body["audit_history"]] == ["started", "succeeded"]
     assert body["audit_history"][0]["from_status"] is None
     assert body["audit_history"][0]["to_status"] == "running"
+    assert body["audit_history"][0]["identity_verified"] is True
     assert body["audit_history"][1]["from_status"] == "running"
     assert body["audit_history"][1]["to_status"] == "succeeded"
 
@@ -193,7 +216,6 @@ def test_read_only_execution_lifecycle_audit_idempotency_and_no_approval_consump
                 "access_level": "read_only",
                 "duration_hours": 24,
             },
-            "executed_by": "ops-writer-1",
         },
     )
     assert write_res.status_code == 201
@@ -263,11 +285,12 @@ def test_write_execution_authorization_one_time_consumption_and_idempotency(
                 "user_email": "User@Example.com",
                 "ticket_reference": "INC-42",
             },
-            "executed_by": "secops-bob",
         },
     )
     assert ok_res.status_code == 201
     exec_body = ok_res.json()
+    assert exec_body["identity_verified"] is True
+    assert exec_body["executed_by_user_id"] is not None
     assert exec_body["status"] == "succeeded"
     assert exec_body["approval_id"] == str(approval.id)
     assert exec_body["workflow_run_id"] == str(run.id)
@@ -498,8 +521,16 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
     settings = get_settings()
 
     # 1) Cross-request Idempotency-Key race forcing real IntegrityError + db.rollback() recovery
-    req_a = _create_request(db_session)
-    req_b = _create_request(db_session)
+    ws = ensure_default_workspace(db_session)
+    exec_actor = create_actor_context_for_workspace(
+        db_session,
+        email="exec-race-actor@example.com",
+        display_name="Exec Race Actor",
+        workspace=ws,
+        role=WorkspaceRole.OWNER,
+    )
+    req_a = _create_request(db_session, workspace_id=ws.id)
+    req_b = _create_request(db_session, workspace_id=ws.id)
     barrier_precheck = threading.Barrier(2)
 
     orig_scalar = Session.scalars
@@ -539,6 +570,7 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
         try:
             detail, replay = execute_tool_for_request(
                 s,
+                workspace_id=req_a.workspace_id,
                 request_id=target_req_id,
                 idempotency_key="shared-race-key",
                 payload=ExecutionCreateRequest(
@@ -546,6 +578,7 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
                     arguments={"user_email": "race@example.com", "resource_name": "db"},
                 ),
                 settings=settings,
+                actor=exec_actor,
             )
             return ("ok", 200 if replay else 201, detail.status.value)
         except ExecutionServiceError as exc:
@@ -574,6 +607,7 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
             barrier_app.wait(timeout=5)
             detail, _ = execute_tool_for_request(
                 s,
+                workspace_id=req_c.workspace_id,
                 request_id=req_c.id,
                 idempotency_key=key,
                 payload=ExecutionCreateRequest(
@@ -582,6 +616,7 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
                     arguments={"user_email": "race@example.com"},
                 ),
                 settings=settings,
+                actor=exec_actor,
             )
             return (201, detail.status.value)
         except ExecutionServiceError as exc:
@@ -624,6 +659,7 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
         try:
             return execute_tool_for_request(
                 s,
+                workspace_id=req_d.workspace_id,
                 request_id=req_d.id,
                 idempotency_key="recovery-race-key",
                 payload=ExecutionCreateRequest(
@@ -637,6 +673,7 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
                     },
                 ),
                 settings=settings,
+                actor=exec_actor,
             )
         finally:
             s.close()
@@ -653,13 +690,14 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
             with pytest.raises(ExecutionServiceError) as fresh_err:
                 mark_execution_interrupted(
                     rec_session,
+                    workspace_id=req_d.workspace_id,
                     execution_id=exec_id,
                     payload=ExecutionMarkInterruptedRequest(
-                        operator_name="ops-rec",
                         comment="too early",
                         confirm_process_inactive=True,
                     ),
                     settings=settings,
+                    actor=exec_actor,
                 )
             assert fresh_err.value.error_code == "recovery_conflict"
 
@@ -673,13 +711,14 @@ def test_postgres_concurrency_integrity_error_recovery_and_phase_c_interrupted_r
 
             interrupted = mark_execution_interrupted(
                 rec_session,
+                workspace_id=req_d.workspace_id,
                 execution_id=exec_id,
                 payload=ExecutionMarkInterruptedRequest(
-                    operator_name="ops-rec",
                     comment="Verified worker offline.",
                     confirm_process_inactive=True,
                 ),
                 settings=settings,
+                actor=exec_actor,
             )
             assert interrupted.status == ExecutionStatus.INTERRUPTED
         finally:
@@ -769,6 +808,7 @@ def test_workflow_completion_ordering_slow_start_fast_finish_race(
             return run_request_workflow(
                 s,
                 request_id=req.id,
+                workspace_id=req.workspace_id,
                 settings=settings,
                 llm_provider_factory=lambda: provider,
                 embedding_service_factory=lambda: emb,
@@ -790,13 +830,25 @@ def test_workflow_completion_ordering_slow_start_fast_finish_race(
     assert res_a.completed_at > res_b.completed_at
 
     # Latest completed workflow query identifies Run A cleanly
-    latest_completed = _get_latest_completed_workflow_run(db_session, request_id=req.id)
+    latest_completed = _get_latest_completed_workflow_run(
+        db_session,
+        request_id=req.id,
+        workspace_id=req.workspace_id,
+    )
     assert latest_completed is not None
     assert latest_completed.id == res_a.id
-    assert get_latest_request_workflow(db_session, request_id=req.id).id == res_a.id
+    assert (
+        get_latest_request_workflow(
+            db_session,
+            request_id=req.id,
+            workspace_id=req.workspace_id,
+        ).id
+        == res_a.id
+    )
 
     # Stale Run B cannot have an approval created or executed
     stale_app = ApprovalRequest(
+        workspace_id=req.workspace_id,
         request_id=req.id,
         workflow_run_id=res_b.id,
         status=ApprovalStatus.APPROVED,
@@ -805,9 +857,18 @@ def test_workflow_completion_ordering_slow_start_fast_finish_race(
     )
     db_session.add(stale_app)
     db_session.commit()
+    ws = ensure_default_workspace(db_session)
+    stale_actor = create_actor_context_for_workspace(
+        db_session,
+        email="stale-exec-actor@example.com",
+        display_name="Stale Exec Actor",
+        workspace=ws,
+        role=WorkspaceRole.OWNER,
+    )
     with pytest.raises(ExecutionServiceError) as stale_err:
         execute_tool_for_request(
             db_session,
+            workspace_id=req.workspace_id,
             request_id=req.id,
             idempotency_key="stale-order-check",
             payload=ExecutionCreateRequest(
@@ -816,6 +877,7 @@ def test_workflow_completion_ordering_slow_start_fast_finish_race(
                 arguments={"user_email": "x@example.com"},
             ),
             settings=settings,
+            actor=stale_actor,
         )
     assert stale_err.value.error_code == "stale_workflow"
 
@@ -827,7 +889,11 @@ def test_workflow_completion_ordering_slow_start_fast_finish_race(
         created_at=datetime.now(UTC) + timedelta(seconds=10),
     )
     assert failed_run.completed_at is None
-    still_a = _get_latest_completed_workflow_run(db_session, request_id=req.id)
+    still_a = _get_latest_completed_workflow_run(
+        db_session,
+        request_id=req.id,
+        workspace_id=req.workspace_id,
+    )
     assert still_a is not None and still_a.id == res_a.id
 
 
@@ -851,7 +917,6 @@ def test_execution_audit_immutability_and_recovery_validation(
     no_confirm = execution_client.post(
         f"/api/executions/{exec_id}/mark-interrupted",
         json={
-            "operator_name": "ops",
             "comment": "checking",
             "confirm_process_inactive": False,
         },

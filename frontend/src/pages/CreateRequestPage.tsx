@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { createRequest } from '../api/requests'
+import { useOptionalAuth } from '../auth/AuthContext'
 import {
   CATEGORY_LABELS,
   PRIORITY_LABELS,
@@ -19,6 +20,8 @@ interface FormErrors {
 }
 
 export function CreateRequestPage({ onNavigate }: CreateRequestPageProps) {
+  const { hasPermission } = useOptionalAuth()
+  const canCreateRequest = hasPermission('request:create')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [category, setCategory] = useState<RequestCategory>('access_request')
@@ -26,6 +29,25 @@ export function CreateRequestPage({ onNavigate }: CreateRequestPageProps) {
   const [fieldErrors, setFieldErrors] = useState<FormErrors>({})
   const [apiError, setApiError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  if (!canCreateRequest) {
+    return (
+      <section className="mx-auto max-w-xl rounded-xl border border-slate-800 bg-slate-900/70 p-6">
+        <h1 className="text-xl font-bold text-white">Read-Only Role</h1>
+        <p className="mt-2 text-sm text-slate-300">
+          Your role in this workspace does not permit creating new operational
+          requests.
+        </p>
+        <button
+          type="button"
+          onClick={() => onNavigate('/requests')}
+          className="mt-4 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+        >
+          Back to Requests
+        </button>
+      </section>
+    )
+  }
 
   const validate = (): FormErrors => {
     const errors: FormErrors = {}

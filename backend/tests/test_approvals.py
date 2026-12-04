@@ -35,11 +35,16 @@ from app.schemas.approval import (
     ApprovalCreateRequest,
     ApprovalRejectRequest,
 )
+from app.models.auth import WorkspaceRole
 from app.services.approval import (
     ApprovalConflictError,
     create_approval_for_workflow,
     decide_approval,
     supersede_pending_approvals_for_request,
+)
+from tests.conftest import (
+    create_actor_context_for_workspace,
+    ensure_default_workspace,
 )
 from tests.test_workflow import (
     StubWorkflowLLMProvider,
@@ -58,9 +63,12 @@ def approval_client(request_client: TestClient) -> Generator[TestClient, None, N
 def _create_request(
     db: Session,
     *,
+    workspace_id: uuid.UUID | None = None,
     status: RequestStatus = RequestStatus.SUBMITTED,
 ) -> Request:
+    resolved_ws = workspace_id or ensure_default_workspace(db).id
     record = Request(
+        workspace_id=resolved_ws,
         title="Provision PostgreSQL read-only replica role",
         description="BI reporting service requests least-privilege replica access with manager ticket.",
         category=RequestCategory.GENERAL_OPERATIONS,
@@ -77,6 +85,7 @@ def _create_workflow_run(
     db: Session,
     *,
     request_id: uuid.UUID,
+    workspace_id: uuid.UUID | None = None,
     workflow_status: WorkflowRunStatus = WorkflowRunStatus.COMPLETED,
     evidence_status: WorkflowEvidenceStatus | None = WorkflowEvidenceStatus.SUFFICIENT,
     recommendation_status: WorkflowRecommendationStatus | None = WorkflowRecommendationStatus.RECOMMENDED,
@@ -86,6 +95,10 @@ def _create_workflow_run(
     cited_source_chunk_ids: list[str] | None = None,
     created_at: datetime | None = None,
 ) -> RequestWorkflowRun:
+    resolved_ws = workspace_id
+    if resolved_ws is None:
+        req = db.get(Request, request_id)
+        resolved_ws = req.workspace_id if req is not None else ensure_default_workspace(db).id
     doc_id = uuid.uuid4()
     chunk_id = uuid.uuid4()
     if retrieved_sources is None:
@@ -106,6 +119,7 @@ def _create_workflow_run(
 
     now = created_at or datetime.now(UTC)
     run = RequestWorkflowRun(
+        workspace_id=resolved_ws,
         request_id=request_id,
         workflow_status=workflow_status,
         analysis_summary="Read-only PostgreSQL replica access request.",
@@ -139,7 +153,7 @@ def test_create_approval_happy_path_and_detail_listing(
 
     create_res = approval_client.post(
         f"/api/requests/{req.id}/approvals",
-        json={"workflow_run_id": str(run.id), "created_by": "ops-lead-alice"},
+        json={"workflow_run_id": str(run.id)},
     )
     assert create_res.status_code == 201
     created = create_res.json()
@@ -147,19 +161,22 @@ def test_create_approval_happy_path_and_detail_listing(
     assert created["request_id"] == str(req.id)
     assert created["workflow_run_id"] == str(run.id)
     assert created["status"] == "pending"
-    assert created["created_by"] == "ops-lead-alice"
+    assert created["created_by"] is not None and "Test Owner" in created["created_by"]
+    assert created["created_by_user_id"] is not None
     assert created["decided_by"] is None
+    assert created["decided_by_user_id"] is None
     assert created["decision_comment"] is None
     assert created["decided_at"] is None
-    assert created["identity_verified"] is False
+    assert created["identity_verified"] is True
     assert created["workflow_run"]["id"] == str(run.id)
     assert created["workflow_run"]["recommended_action"] == run.recommended_action
     assert len(created["audit_history"]) == 1
     assert created["audit_history"][0]["event_type"] == "created"
     assert created["audit_history"][0]["from_status"] is None
     assert created["audit_history"][0]["to_status"] == "pending"
-    assert created["audit_history"][0]["actor_name"] == "ops-lead-alice"
-    assert created["audit_history"][0]["identity_verified"] is False
+    assert created["audit_history"][0]["actor_name"] == created["created_by"]
+    assert created["audit_history"][0]["actor_user_id"] == created["created_by_user_id"]
+    assert created["audit_history"][0]["identity_verified"] is True
 
     list_res = approval_client.get(f"/api/requests/{req.id}/approvals")
     assert list_res.status_code == 200
@@ -304,17 +321,18 @@ def test_unique_workflow_run_prevents_reuse_even_after_reject_cancel_or_supersed
     # Reject without comment fails 422
     bad_rej = approval_client.post(
         f"/api/approvals/{r1.json()['id']}/reject",
-        json={"decided_by": "reviewer-1", "comment": "   "},
+        json={"comment": "   "},
     )
     assert bad_rej.status_code == 422
 
     # Reject properly -> 200
     rej = approval_client.post(
         f"/api/approvals/{r1.json()['id']}/reject",
-        json={"decided_by": "reviewer-1", "comment": "Missing schema name."},
+        json={"comment": "Missing schema name."},
     )
     assert rej.status_code == 200
     assert rej.json()["status"] == "rejected"
+    assert rej.json()["identity_verified"] is True
     assert len(rej.json()["audit_history"]) == 2
 
     # Same workflow_run_id cannot be used to create another approval after rejection
@@ -339,12 +357,13 @@ def test_unique_workflow_run_prevents_reuse_even_after_reject_cancel_or_supersed
 
     app2 = approval_client.post(
         f"/api/approvals/{app2_id}/approve",
-        json={"decided_by": "reviewer-2", "comment": "Verified manager sign-off."},
+        json={"comment": "Verified manager sign-off."},
     )
     assert app2.status_code == 200
     assert app2.json()["status"] == "approved"
-    assert app2.json()["decided_by"] == "reviewer-2"
-    assert app2.json()["identity_verified"] is False
+    assert app2.json()["decided_by"] is not None
+    assert app2.json()["decided_by_user_id"] is not None
+    assert app2.json()["identity_verified"] is True
     assert [e["event_type"] for e in app2.json()["audit_history"]] == [
         "created",
         "approved",
@@ -352,9 +371,9 @@ def test_unique_workflow_run_prevents_reuse_even_after_reject_cancel_or_supersed
 
     # Conflicting / repeated decisions blocked with 409
     for action, body in [
-        ("approve", {"decided_by": "reviewer-3"}),
-        ("reject", {"decided_by": "reviewer-3", "comment": "Late reject"}),
-        ("cancel", {"decided_by": "reviewer-3"}),
+        ("approve", {}),
+        ("reject", {"comment": "Late reject"}),
+        ("cancel", {}),
     ]:
         conflict_res = approval_client.post(
             f"/api/approvals/{app2_id}/{action}",
@@ -375,14 +394,14 @@ def test_unique_workflow_run_prevents_reuse_even_after_reject_cancel_or_supersed
     assert r3.status_code == 201
     cancelled = approval_client.post(
         f"/api/approvals/{r3.json()['id']}/cancel",
-        json={"decided_by": "ops-lead", "comment": "Withdrawn before review."},
+        json={"comment": "Withdrawn before review."},
     )
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
     assert (
         approval_client.post(
             f"/api/approvals/{r3.json()['id']}/approve",
-            json={"decided_by": "reviewer-3"},
+            json={},
         ).status_code
         == 409
     )
@@ -477,7 +496,7 @@ def test_newer_workflow_run_supersedes_pending_approval_and_blocks_stale_decisio
     assert (
         approval_client.post(
             f"/api/approvals/{a1_id}/approve",
-            json={"decided_by": "reviewer-1"},
+            json={},
         ).status_code
         == 409
     )
@@ -501,12 +520,22 @@ def test_newer_workflow_run_supersedes_pending_approval_and_blocks_stale_decisio
 def test_audit_log_blocks_direct_sql_update_delete_and_parent_cascade_delete(
     db_session: Session,
 ) -> None:
-    req = _create_request(db_session)
-    run = _create_workflow_run(db_session, request_id=req.id)
+    ws = ensure_default_workspace(db_session)
+    actor = create_actor_context_for_workspace(
+        db_session,
+        email="audit-ops-1@example.com",
+        display_name="Ops One",
+        workspace=ws,
+        role=WorkspaceRole.OWNER,
+    )
+    req = _create_request(db_session, workspace_id=ws.id)
+    run = _create_workflow_run(db_session, request_id=req.id, workspace_id=ws.id)
     detail = create_approval_for_workflow(
         db_session,
         request_id=req.id,
-        payload=ApprovalCreateRequest(workflow_run_id=run.id, created_by="ops-1"),
+        workspace_id=req.workspace_id,
+        payload=ApprovalCreateRequest(workflow_run_id=run.id),
+        actor=actor,
     )
     audit_id = detail.audit_history[0].id
 
@@ -552,12 +581,36 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
     SessionMaker = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)
 
     # 1) Concurrent approve vs reject on the same pending approval
-    req = _create_request(db_session)
-    run = _create_workflow_run(db_session, request_id=req.id)
+    ws = ensure_default_workspace(db_session)
+    ops_actor = create_actor_context_for_workspace(
+        db_session,
+        email="conc-ops@example.com",
+        display_name="Conc Ops",
+        workspace=ws,
+        role=WorkspaceRole.MEMBER,
+    )
+    alice_actor = create_actor_context_for_workspace(
+        db_session,
+        email="conc-alice@example.com",
+        display_name="Conc Alice",
+        workspace=ws,
+        role=WorkspaceRole.ADMIN,
+    )
+    bob_actor = create_actor_context_for_workspace(
+        db_session,
+        email="conc-bob@example.com",
+        display_name="Conc Bob",
+        workspace=ws,
+        role=WorkspaceRole.ADMIN,
+    )
+    req = _create_request(db_session, workspace_id=ws.id)
+    run = _create_workflow_run(db_session, request_id=req.id, workspace_id=ws.id)
     created = create_approval_for_workflow(
         db_session,
         request_id=req.id,
-        payload=ApprovalCreateRequest(workflow_run_id=run.id, created_by="ops-1"),
+        workspace_id=req.workspace_id,
+        payload=ApprovalCreateRequest(workflow_run_id=run.id),
+        actor=ops_actor,
     )
 
     barrier = threading.Barrier(2)
@@ -569,8 +622,10 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
             decide_approval(
                 s,
                 approval_id=created.id,
+                workspace_id=req.workspace_id,
                 target_status=ApprovalStatus.APPROVED,
-                payload=ApprovalApproveRequest(decided_by="alice", comment="ok"),
+                payload=ApprovalApproveRequest(comment="ok"),
+                actor=alice_actor,
             )
             return "approved_ok"
         except ApprovalConflictError:
@@ -586,8 +641,10 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
             decide_approval(
                 s,
                 approval_id=created.id,
+                workspace_id=req.workspace_id,
                 target_status=ApprovalStatus.REJECTED,
-                payload=ApprovalRejectRequest(decided_by="bob", comment="no"),
+                payload=ApprovalRejectRequest(comment="no"),
+                actor=bob_actor,
             )
             return "rejected_ok"
         except ApprovalConflictError:
@@ -615,18 +672,34 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
     assert audits[0].event_type == ApprovalAuditEventType.CREATED
 
     # 2) Concurrent approval creation on the same workflow_run_id
-    req2 = _create_request(db_session)
-    run2 = _create_workflow_run(db_session, request_id=req2.id)
+    req2 = _create_request(db_session, workspace_id=ws.id)
+    run2 = _create_workflow_run(db_session, request_id=req2.id, workspace_id=ws.id)
     barrier_create = threading.Barrier(2)
+    ops_a_actor = create_actor_context_for_workspace(
+        db_session,
+        email="ops-a@example.com",
+        display_name="Ops A",
+        workspace=ws,
+        role=WorkspaceRole.MEMBER,
+    )
+    ops_b_actor = create_actor_context_for_workspace(
+        db_session,
+        email="ops-b@example.com",
+        display_name="Ops B",
+        workspace=ws,
+        role=WorkspaceRole.MEMBER,
+    )
 
-    def _run_create(actor: str) -> str:
+    def _run_create(actor_ctx) -> str:
         s = SessionMaker()
         try:
             barrier_create.wait(timeout=5)
             create_approval_for_workflow(
                 s,
                 request_id=req2.id,
-                payload=ApprovalCreateRequest(workflow_run_id=run2.id, created_by=actor),
+                workspace_id=req2.workspace_id,
+                payload=ApprovalCreateRequest(workflow_run_id=run2.id),
+                actor=actor_ctx,
             )
             return "created_ok"
         except ApprovalConflictError:
@@ -636,19 +709,21 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
             s.close()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        c1 = pool.submit(_run_create, "ops-a")
-        c2 = pool.submit(_run_create, "ops-b")
+        c1 = pool.submit(_run_create, ops_a_actor)
+        c2 = pool.submit(_run_create, ops_b_actor)
         create_outcomes = sorted([c1.result(), c2.result()])
 
     assert create_outcomes == ["conflict", "created_ok"]
 
     # 3) Concurrent workflow supersession vs approval decision coordinated via parent Request row lock
-    req3 = _create_request(db_session)
-    run3_old = _create_workflow_run(db_session, request_id=req3.id)
+    req3 = _create_request(db_session, workspace_id=ws.id)
+    run3_old = _create_workflow_run(db_session, request_id=req3.id, workspace_id=ws.id)
     app3 = create_approval_for_workflow(
         db_session,
         request_id=req3.id,
-        payload=ApprovalCreateRequest(workflow_run_id=run3_old.id, created_by="ops-3"),
+        workspace_id=req3.workspace_id,
+        payload=ApprovalCreateRequest(workflow_run_id=run3_old.id),
+        actor=ops_actor,
     )
     barrier_race = threading.Barrier(2)
 
@@ -658,6 +733,7 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
             barrier_race.wait(timeout=5)
             s.scalars(select(Request).where(Request.id == req3.id).with_for_update()).first()
             newer_run = RequestWorkflowRun(
+                workspace_id=req3.workspace_id,
                 request_id=req3.id,
                 workflow_status=WorkflowRunStatus.COMPLETED,
                 analysis_summary="Newer run",
@@ -674,6 +750,7 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
             superseded = supersede_pending_approvals_for_request(
                 s,
                 request_id=req3.id,
+                workspace_id=req3.workspace_id,
                 new_workflow_run_id=newer_run.id,
             )
             s.commit()
@@ -688,8 +765,10 @@ def test_concurrent_approval_decisions_and_workflow_supersession_are_serialized(
             decide_approval(
                 s,
                 approval_id=app3.id,
+                workspace_id=req3.workspace_id,
                 target_status=ApprovalStatus.APPROVED,
-                payload=ApprovalApproveRequest(decided_by="alice", comment="approve"),
+                payload=ApprovalApproveRequest(comment="approve"),
+                actor=alice_actor,
             )
             return "approved_before_newer_run"
         except ApprovalConflictError:

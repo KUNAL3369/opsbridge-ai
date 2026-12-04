@@ -5,6 +5,36 @@ export const API_BASE_URL =
     ? rawBaseUrl.trim().replace(/\/+$/, '')
     : 'http://localhost:8000'
 
+const MUTATING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE'])
+
+let activeWorkspaceIdRef: string | null = null
+let onUnauthorizedRef: (() => void) | null = null
+
+export function setApiWorkspaceId(workspaceId: string | null): void {
+  activeWorkspaceIdRef = workspaceId
+}
+
+export function setOnUnauthorizedCallback(callback: (() => void) | null): void {
+  onUnauthorizedRef = callback
+}
+
+export function readCookie(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) {
+    return null
+  }
+  const prefix = `${encodeURIComponent(name)}=`
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim()
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length))
+    }
+    if (trimmed.startsWith(`${name}=`)) {
+      return decodeURIComponent(trimmed.slice(name.length + 1))
+    }
+  }
+  return null
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly details?: unknown
@@ -44,16 +74,31 @@ export async function requestJson<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const url = `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  const url = `${API_BASE_URL}${normalizedPath}`
+  const method = (init.method ?? 'GET').toUpperCase()
   const headers = new Headers(init.headers)
+
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
+  }
+
+  if (activeWorkspaceIdRef && !headers.has('X-Workspace-ID')) {
+    headers.set('X-Workspace-ID', activeWorkspaceIdRef)
+  }
+
+  if (MUTATING_METHODS.has(method) && !headers.has('X-CSRF-Token')) {
+    const csrfToken = readCookie('opsbridge_csrf')
+    if (csrfToken) {
+      headers.set('X-CSRF-Token', csrfToken)
+    }
   }
 
   let response: Response
   try {
     response = await fetch(url, {
       ...init,
+      credentials: init.credentials ?? 'include',
       headers,
     })
   } catch (error) {
@@ -63,6 +108,16 @@ export async function requestJson<T>(
         ? `Network error: ${error.message}`
         : 'Unable to reach the backend API.',
     )
+  }
+
+  if (
+    response.status === 401 &&
+    onUnauthorizedRef &&
+    normalizedPath !== '/api/auth/login' &&
+    normalizedPath !== '/api/auth/me' &&
+    normalizedPath !== '/api/auth/accept-invitation'
+  ) {
+    onUnauthorizedRef()
   }
 
   const contentType = response.headers.get('content-type') ?? ''

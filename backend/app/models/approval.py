@@ -1,13 +1,16 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DDL,
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
     Text,
@@ -15,7 +18,9 @@ from sqlalchemy import (
     Uuid,
     event,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -51,12 +56,52 @@ class ApprovalRequest(Base):
     __tablename__ = "approval_requests"
     __table_args__ = (
         UniqueConstraint("workflow_run_id", name="uq_approval_requests_workflow_run_id"),
+        UniqueConstraint(
+            "id",
+            "request_id",
+            "workspace_id",
+            name="uq_approval_requests_id_req_ws",
+        ),
+        UniqueConstraint(
+            "id",
+            "request_id",
+            "workflow_run_id",
+            "workspace_id",
+            name="uq_approval_requests_id_req_run_ws",
+        ),
+        ForeignKeyConstraint(
+            ["request_id", "workspace_id"],
+            ["requests.id", "requests.workspace_id"],
+            name="fk_approval_requests_request_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["workflow_run_id", "request_id", "workspace_id"],
+            [
+                "request_workflow_runs.id",
+                "request_workflow_runs.request_id",
+                "request_workflow_runs.workspace_id",
+            ],
+            name="fk_approval_requests_run_req_workspace",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["superseded_by_workflow_run_id", "request_id", "workspace_id"],
+            [
+                "request_workflow_runs.id",
+                "request_workflow_runs.request_id",
+                "request_workflow_runs.workspace_id",
+            ],
+            name="fk_approval_requests_superseded_run_req_workspace",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint(
             "(status = 'pending' AND decided_at IS NULL AND decided_by IS NULL) OR "
             "(status IN ('approved', 'rejected', 'cancelled', 'superseded') AND decided_at IS NOT NULL)",
             name="decision_fields_consistency",
         ),
         Index("ix_approval_requests_request_id_created_at", "request_id", "created_at"),
+        Index("ix_approval_requests_workspace_request", "workspace_id", "request_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -64,15 +109,19 @@ class ApprovalRequest(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     request_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("requests.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     workflow_run_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("request_workflow_runs.id", ondelete="RESTRICT"),
         nullable=False,
     )
     status: Mapped[ApprovalStatus] = mapped_column(
@@ -91,14 +140,52 @@ class ApprovalRequest(Base):
     )
     created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     decided_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    identity_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     decision_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )
+    bound_tool_name: Mapped[str | None] = mapped_column(
+        String(80),
+        nullable=True,
+    )
+    bound_tool_risk: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+    bound_arguments: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+    )
+    bound_provider_identity: Mapped[str | None] = mapped_column(
+        String(160),
+        nullable=True,
+    )
+    bound_intent_fingerprint: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+    )
     superseded_by_workflow_run_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("request_workflow_runs.id", ondelete="RESTRICT"),
         nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -120,7 +207,19 @@ class ApprovalAuditLog(Base):
 
     __tablename__ = "approval_audit_logs"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["approval_id", "request_id", "workflow_run_id", "workspace_id"],
+            [
+                "approval_requests.id",
+                "approval_requests.request_id",
+                "approval_requests.workflow_run_id",
+                "approval_requests.workspace_id",
+            ],
+            name="fk_approval_audit_logs_approval_req_run_ws",
+            ondelete="RESTRICT",
+        ),
         Index("ix_approval_audit_logs_approval_id_created_at", "approval_id", "created_at"),
+        Index("ix_approval_audit_logs_workspace_approval", "workspace_id", "approval_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -128,21 +227,24 @@ class ApprovalAuditLog(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     approval_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("approval_requests.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     request_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("requests.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     workflow_run_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("request_workflow_runs.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -180,6 +282,18 @@ class ApprovalAuditLog(Base):
         nullable=False,
     )
     actor_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    identity_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

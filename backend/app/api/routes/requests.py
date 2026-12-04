@@ -15,6 +15,8 @@ from app.ai.base import (
     LLMValidationError,
 )
 from app.ai.service import AIAnalysisService, build_ai_service
+from app.auth.dependencies import ActorContext, require_permission
+from app.auth.rbac import Permission
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.models.request import RequestCategory, RequestPriority, RequestStatus
@@ -54,11 +56,19 @@ def get_ai_service_factory(
 )
 def create_request_endpoint(
     payload: RequestCreate,
+    actor: ActorContext = Depends(
+        require_permission(Permission.REQUEST_CREATE, mutation=True)
+    ),
     db: Session = Depends(get_db),
 ) -> RequestResponse:
-    """Submit a new operational request."""
+    """Submit a new operational request inside the active workspace."""
     try:
-        record = create_request(db, payload)
+        record = create_request(
+            db,
+            payload,
+            workspace_id=actor.workspace_id,
+            created_by_user_id=actor.user_id,
+        )
     except SQLAlchemyError as exc:
         logger.error("Database error creating request: %s", exc.__class__.__name__)
         raise HTTPException(
@@ -76,12 +86,16 @@ def list_requests_endpoint(
     category: RequestCategory | None = Query(default=None),
     priority: RequestPriority | None = Query(default=None),
     search: str | None = Query(default=None, max_length=200),
+    actor: ActorContext = Depends(
+        require_permission(Permission.REQUEST_READ, mutation=False)
+    ),
     db: Session = Depends(get_db),
 ) -> RequestListResponse:
-    """List operational requests with filtering, search, and pagination."""
+    """List workspace operational requests with filtering, search, and pagination."""
     try:
         items, total = list_requests(
             db,
+            workspace_id=actor.workspace_id,
             page=page,
             page_size=page_size,
             status=status_filter,
@@ -109,11 +123,14 @@ def list_requests_endpoint(
 @router.get("/{request_id}", response_model=RequestResponse)
 def get_request_endpoint(
     request_id: uuid.UUID,
+    actor: ActorContext = Depends(
+        require_permission(Permission.REQUEST_READ, mutation=False)
+    ),
     db: Session = Depends(get_db),
 ) -> RequestResponse:
-    """Retrieve a single operational request by UUID."""
+    """Retrieve a single workspace-scoped operational request by UUID."""
     try:
-        record = get_request_by_id(db, request_id)
+        record = get_request_by_id(db, request_id, workspace_id=actor.workspace_id)
     except RequestNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -132,11 +149,19 @@ def get_request_endpoint(
 def update_request_endpoint(
     request_id: uuid.UUID,
     payload: RequestUpdate,
+    actor: ActorContext = Depends(
+        require_permission(Permission.REQUEST_UPDATE, mutation=True)
+    ),
     db: Session = Depends(get_db),
 ) -> RequestResponse:
-    """Update safe request fields and enforce lifecycle status transitions."""
+    """Update safe request fields within the active workspace."""
     try:
-        record = update_request(db, request_id, payload)
+        record = update_request(
+            db,
+            request_id,
+            payload,
+            workspace_id=actor.workspace_id,
+        )
     except RequestNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -159,14 +184,22 @@ def update_request_endpoint(
 @router.post("/{request_id}/analyze", response_model=RequestResponse)
 def analyze_request_endpoint(
     request_id: uuid.UUID,
+    actor: ActorContext = Depends(
+        require_permission(Permission.REQUEST_ANALYZE, mutation=True)
+    ),
     db: Session = Depends(get_db),
     ai_service_factory: Callable[[], AIAnalysisService] = Depends(
         get_ai_service_factory
     ),
 ) -> RequestResponse:
-    """Analyze an operational request using the configured LLM provider."""
+    """Analyze a workspace operational request using the configured LLM provider."""
     try:
-        record = analyze_request_by_id(db, request_id, ai_service_factory)
+        record = analyze_request_by_id(
+            db,
+            request_id,
+            ai_service_factory,
+            workspace_id=actor.workspace_id,
+        )
     except RequestNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

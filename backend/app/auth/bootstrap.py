@@ -16,7 +16,7 @@ from app.auth.service import (
 )
 from app.core.config import get_settings
 from app.db.session import get_session_factory
-from app.models.auth import User, Workspace
+from app.models.auth import User, Workspace, WorkspaceMembership, WorkspaceRole
 
 
 def bootstrap_initial_owner(
@@ -29,7 +29,7 @@ def bootstrap_initial_owner(
     workspace_slug: str = "default",
     min_password_length: int = 12,
 ) -> tuple[User, str]:
-    """Create the initial Owner user and initial workspace iff no users exist yet."""
+    """Create the initial Owner user and attach to existing default workspace or create one."""
     existing_users = int(db.execute(select(func.count()).select_from(User)).scalar_one())
     if existing_users > 0:
         raise RuntimeError(
@@ -40,10 +40,6 @@ def bootstrap_initial_owner(
     existing_ws = db.scalars(
         select(Workspace).where(Workspace.slug == clean_slug)
     ).first()
-    if existing_ws is not None:
-        raise RuntimeError(
-            f"Bootstrap aborted: workspace slug '{clean_slug}' already exists."
-        )
 
     clean_email = normalize_email(email)
     user = create_user(
@@ -54,6 +50,21 @@ def bootstrap_initial_owner(
         min_password_length=min_password_length,
         is_active=True,
     )
+    if existing_ws is not None:
+        if existing_ws.created_by_user_id is None:
+            existing_ws.created_by_user_id = user.id
+        existing_ws.is_active = True
+        db.add(
+            WorkspaceMembership(
+                workspace_id=existing_ws.id,
+                user_id=user.id,
+                role=WorkspaceRole.OWNER,
+                is_default=True,
+            )
+        )
+        db.commit()
+        return user, existing_ws.slug
+
     membership = create_workspace_for_user(
         db,
         user=user,

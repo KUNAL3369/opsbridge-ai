@@ -26,8 +26,7 @@ class WorkspaceRole(str, enum.Enum):
 
     OWNER = "owner"
     ADMIN = "admin"
-    OPERATOR = "operator"
-    REVIEWER = "reviewer"
+    MEMBER = "member"
     VIEWER = "viewer"
 
 
@@ -78,6 +77,14 @@ class User(Base):
         server_default=func.now(),
     )
     last_login_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    phone_e164: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+    phone_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )
@@ -243,6 +250,231 @@ class UserSession(Base):
     )
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class WorkspaceInvitation(Base):
+    """Controlled workspace invitation using single-use hashed token (no email infra yet)."""
+
+    __tablename__ = "workspace_invitations"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_workspace_invitations_token_hash"),
+        Index(
+            "ix_workspace_invitations_workspace_email",
+            "workspace_id",
+            "email",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    role: Mapped[WorkspaceRole] = mapped_column(
+        Enum(
+            WorkspaceRole,
+            name="invitation_workspace_role",
+            native_enum=False,
+            create_constraint=True,
+            length=20,
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    invited_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    accepted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class RateLimitBucket(Base):
+    """Shared PostgreSQL-backed rate-limit bucket across workers and replicas."""
+
+    __tablename__ = "rate_limit_buckets"
+    __table_args__ = (
+        CheckConstraint(
+            "hit_count >= 1",
+            name="positive_hit_count",
+        ),
+    )
+
+    bucket_key: Mapped[str] = mapped_column(
+        String(128),
+        primary_key=True,
+    )
+    scope: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        index=True,
+    )
+    window_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+    hit_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+
+
+class PasswordRecoveryToken(Base):
+    """Single-use high-entropy SHA-256 hashed password recovery token bound to user & purpose."""
+
+    __tablename__ = "password_recovery_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_password_recovery_tokens_token_hash"),
+        Index("ix_password_recovery_tokens_user_active", "user_id", "consumed_at", "revoked_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    purpose: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default="password_recovery",
+    )
+    token_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+    consumed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    requested_ip: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class OtpChallenge(Base):
+    """Atomic, server-HMAC-protected numeric OTP challenge bound to user, purpose, and channel."""
+
+    __tablename__ = "otp_challenges"
+    __table_args__ = (
+        CheckConstraint("attempt_count >= 0", name="non_negative_attempts"),
+        CheckConstraint("max_attempts >= 1", name="positive_max_attempts"),
+        Index("ix_otp_challenges_user_purpose", "user_id", "purpose", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    purpose: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+    )
+    channel: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+    destination_masked: Mapped[str] = mapped_column(
+        String(120),
+        nullable=False,
+    )
+    otp_verifier_hmac: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=5,
+        server_default="5",
+    )
+    consumed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

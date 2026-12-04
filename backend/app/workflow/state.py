@@ -15,7 +15,9 @@ from app.workflow.schemas import WorkflowEvidenceSource
 class WorkflowState(BaseModel):
     """Typed LangGraph state for the OPS-006 operations assistant workflow."""
 
+    workspace_id: uuid.UUID
     request_id: uuid.UUID
+    correlation_id: uuid.UUID = Field(default_factory=uuid.uuid4)
     top_k: int = 5
     min_similarity: float = 0.0
 

@@ -422,14 +422,18 @@ def test_unit_delete_atomic_rollback_on_file_or_db_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    ws_id = uuid.uuid4()
     doc_id = uuid.uuid4()
     stored_name = f"{doc_id}.txt"
-    file_path = tmp_path / stored_name
+    ws_dir = tmp_path / str(ws_id)
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    file_path = ws_dir / stored_name
     file_path.write_bytes(b"important policy")
 
     settings = Settings(knowledge_storage_dir=str(tmp_path))
     record = KnowledgeDocument(
         id=doc_id,
+        workspace_id=ws_id,
         filename=stored_name,
         original_filename="policy.txt",
         file_type=KnowledgeFileType.TXT,
@@ -441,14 +445,14 @@ def test_unit_delete_atomic_rollback_on_file_or_db_failure(
 
     # Case 1: File lock/OSError before commit rolls back DB and preserves file
     db_lock_fail = MagicMock()
-    db_lock_fail.get.return_value = record
+    db_lock_fail.scalars.return_value.first.return_value = record
     monkeypatch.setattr(
         Path,
         "replace",
         MagicMock(side_effect=OSError("File is locked")),
     )
     with pytest.raises(KnowledgeStorageError):
-        delete_document_by_id(db_lock_fail, doc_id, settings=settings)
+        delete_document_by_id(db_lock_fail, doc_id, workspace_id=ws_id, settings=settings)
     db_lock_fail.rollback.assert_called_once()
     db_lock_fail.commit.assert_not_called()
     assert file_path.exists()
@@ -456,10 +460,10 @@ def test_unit_delete_atomic_rollback_on_file_or_db_failure(
     # Case 2: DB commit failure restores staged file so neither DB nor file is lost
     monkeypatch.undo()
     db_commit_fail = MagicMock()
-    db_commit_fail.get.return_value = record
+    db_commit_fail.scalars.return_value.first.return_value = record
     db_commit_fail.commit.side_effect = SQLAlchemyError("Commit failed")
     with pytest.raises(SQLAlchemyError):
-        delete_document_by_id(db_commit_fail, doc_id, settings=settings)
+        delete_document_by_id(db_commit_fail, doc_id, workspace_id=ws_id, settings=settings)
     db_commit_fail.rollback.assert_called_once()
     assert file_path.exists()
 
@@ -621,7 +625,11 @@ def test_malformed_documents_retain_metadata_and_file_for_inspection(
     assert failed_docs[0]["processing_error"] is not None
 
     settings = fastapi_app.dependency_overrides[get_settings]()
-    retained_path = Path(settings.knowledge_storage_dir) / failed_docs[0]["filename"]
+    retained_path = (
+        Path(settings.knowledge_storage_dir)
+        / failed_docs[0]["workspace_id"]
+        / failed_docs[0]["filename"]
+    )
     assert retained_path.exists()
 
 
@@ -649,7 +657,11 @@ def test_embedding_failure_marks_document_failed_and_retains_file(
     assert "Embedding API down" in docs[0]["processing_error"]
 
     settings = fastapi_app.dependency_overrides[get_settings]()
-    retained_path = Path(settings.knowledge_storage_dir) / docs[0]["filename"]
+    retained_path = (
+        Path(settings.knowledge_storage_dir)
+        / docs[0]["workspace_id"]
+        / docs[0]["filename"]
+    )
     assert retained_path.exists()
 
 
@@ -703,7 +715,11 @@ def test_document_listing_detail_and_delete_cleanup(
     doc1 = r1.json()
 
     settings = fastapi_app.dependency_overrides[get_settings]()
-    stored_path = Path(settings.knowledge_storage_dir) / doc1["filename"]
+    stored_path = (
+        Path(settings.knowledge_storage_dir)
+        / doc1["workspace_id"]
+        / doc1["filename"]
+    )
     assert stored_path.exists()
 
     listed = knowledge_client.get("/api/knowledge/documents?page=1&page_size=1")

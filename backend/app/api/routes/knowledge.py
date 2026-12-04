@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import ActorContext, require_permission
+from app.auth.rbac import Permission
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.knowledge.embeddings import (
@@ -64,13 +66,16 @@ def get_embedding_service_factory(
 )
 async def upload_knowledge_document(
     file: UploadFile = File(...),
+    actor: ActorContext = Depends(
+        require_permission(Permission.KNOWLEDGE_UPLOAD, mutation=True)
+    ),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     embedding_service_factory: Callable[[], EmbeddingService] = Depends(
         get_embedding_service_factory
     ),
 ) -> KnowledgeDocumentResponse:
-    """Upload, extract, chunk, embed, and store a knowledge base document."""
+    """Upload, extract, chunk, embed, and store a workspace-scoped document."""
     try:
         raw_bytes = await read_upload_stream_bounded(
             file,
@@ -87,6 +92,7 @@ async def upload_knowledge_document(
     try:
         document = process_uploaded_document(
             db,
+            workspace_id=actor.workspace_id,
             raw_bytes=raw_bytes,
             original_filename=file.filename or "",
             settings=settings,
@@ -157,12 +163,16 @@ def list_knowledge_documents(
     status_filter: KnowledgeProcessingStatus | None = Query(
         default=None, alias="status"
     ),
+    actor: ActorContext = Depends(
+        require_permission(Permission.KNOWLEDGE_READ, mutation=False)
+    ),
     db: Session = Depends(get_db),
 ) -> KnowledgeDocumentListResponse:
-    """List uploaded knowledge documents with pagination and status filtering."""
+    """List workspace knowledge documents with pagination and status filtering."""
     try:
         items, total = list_documents(
             db,
+            workspace_id=actor.workspace_id,
             page=page,
             page_size=page_size,
             status=status_filter,
@@ -190,11 +200,14 @@ def list_knowledge_documents(
 )
 def get_knowledge_document(
     document_id: uuid.UUID,
+    actor: ActorContext = Depends(
+        require_permission(Permission.KNOWLEDGE_READ, mutation=False)
+    ),
     db: Session = Depends(get_db),
 ) -> KnowledgeDocumentResponse:
-    """Retrieve metadata and processing status for a knowledge document."""
+    """Retrieve metadata and processing status for a workspace knowledge document."""
     try:
-        document = get_document_by_id(db, document_id)
+        document = get_document_by_id(db, document_id, workspace_id=actor.workspace_id)
     except KnowledgeDocumentNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -216,12 +229,20 @@ def get_knowledge_document(
 )
 def delete_knowledge_document(
     document_id: uuid.UUID,
+    actor: ActorContext = Depends(
+        require_permission(Permission.KNOWLEDGE_DELETE, mutation=True)
+    ),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    """Delete a knowledge document, its chunks, and its local file."""
+    """Delete a workspace knowledge document, its chunks, and its local file."""
     try:
-        delete_document_by_id(db, document_id, settings=settings)
+        delete_document_by_id(
+            db,
+            document_id,
+            workspace_id=actor.workspace_id,
+            settings=settings,
+        )
     except KnowledgeDocumentNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -246,17 +267,21 @@ def delete_knowledge_document(
 @router.post("/search", response_model=KnowledgeSearchResponse)
 def search_knowledge_endpoint(
     payload: KnowledgeSearchRequest,
+    actor: ActorContext = Depends(
+        require_permission(Permission.KNOWLEDGE_SEARCH, mutation=True)
+    ),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     embedding_service_factory: Callable[[], EmbeddingService] = Depends(
         get_embedding_service_factory
     ),
 ) -> KnowledgeSearchResponse:
-    """Search indexed knowledge chunks using cosine vector similarity."""
+    """Search workspace-indexed knowledge chunks using cosine vector similarity."""
     try:
         results, effective_top_k, effective_min_similarity = search_knowledge(
             db,
             payload,
+            workspace_id=actor.workspace_id,
             settings=settings,
             embedding_service_factory=embedding_service_factory,
         )

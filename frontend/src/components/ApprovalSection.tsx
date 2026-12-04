@@ -8,6 +8,7 @@ import {
   rejectApproval,
 } from '../api/approvals'
 import { ApiError } from '../api/client'
+import { useOptionalAuth } from '../auth/AuthContext'
 import { TERMINAL_STATUSES, type RequestStatus } from '../types/request'
 import type {
   ApprovalDetail,
@@ -19,6 +20,7 @@ import type { WorkflowRunResponse } from '../types/workflow'
 interface ApprovalSectionProps {
   requestId: string
   requestStatus: RequestStatus
+  requestCreatedByUserId?: string | null
   latestWorkflowRun: WorkflowRunResponse | null
   onApprovalsChange?: (approvals: ApprovalSummary[]) => void
 }
@@ -85,9 +87,18 @@ function isWorkflowEligibleForApproval(
 export function ApprovalSection({
   requestId,
   requestStatus,
+  requestCreatedByUserId = null,
   latestWorkflowRun,
   onApprovalsChange,
 }: ApprovalSectionProps) {
+  const { user, hasPermission } = useOptionalAuth()
+  const canCreateByRole = hasPermission('approval:create')
+  const canDecideByRole = hasPermission('approval:decide')
+  const canCancelByRole = hasPermission('approval:cancel')
+  const isSelfApprovalBlocked = Boolean(
+    user && requestCreatedByUserId && user.id === requestCreatedByUserId,
+  )
+
   const [approvals, setApprovals] = useState<ApprovalSummary[]>([])
   const [selectedDetail, setSelectedDetail] = useState<ApprovalDetail | null>(
     null,
@@ -95,7 +106,6 @@ export function ApprovalSection({
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [operatorName, setOperatorName] = useState('')
   const [comment, setComment] = useState('')
 
   const workflowRunId = latestWorkflowRun?.id ?? null
@@ -167,7 +177,6 @@ export function ApprovalSection({
     try {
       const detail = await createApproval(requestId, {
         workflow_run_id: latestWorkflowRun.id,
-        created_by: operatorName.trim() || undefined,
       })
       setSelectedDetail(detail)
       await refreshApprovals(detail.id)
@@ -191,15 +200,8 @@ export function ApprovalSection({
 
   async function handleDecision(action: 'approve' | 'reject' | 'cancel') {
     if (!selectedDetail) return
-    const trimmedActor = operatorName.trim()
     const trimmedComment = comment.trim()
 
-    if (!trimmedActor) {
-      setErrorMessage(
-        'Reviewer label is required before recording a human decision.',
-      )
-      return
-    }
     if (action === 'reject' && !trimmedComment) {
       setErrorMessage(
         'A decision comment is required when rejecting a recommendation.',
@@ -213,17 +215,14 @@ export function ApprovalSection({
       let updated: ApprovalDetail
       if (action === 'approve') {
         updated = await approveApproval(selectedDetail.id, {
-          decided_by: trimmedActor,
           comment: trimmedComment || undefined,
         })
       } else if (action === 'reject') {
         updated = await rejectApproval(selectedDetail.id, {
-          decided_by: trimmedActor,
           comment: trimmedComment,
         })
       } else {
         updated = await cancelApproval(selectedDetail.id, {
-          decided_by: trimmedActor,
           comment: trimmedComment || undefined,
         })
       }
@@ -254,6 +253,7 @@ export function ApprovalSection({
     ? approvals.find((item) => item.workflow_run_id === latestWorkflowRun.id)
     : undefined
   const canCreateApproval =
+    canCreateByRole &&
     eligibility.eligible &&
     !isTerminalRequest &&
     existingForCurrentWorkflow === undefined
@@ -281,10 +281,15 @@ export function ApprovalSection({
         ) : null}
       </div>
 
-      <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
-        Single-workspace MVP notice: reviewer attribution names are unverified
-        self-reported operator labels until authentication/RBAC is enabled.
-      </div>
+      {user ? (
+        <div className="mt-4 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
+          Verified session actor:{' '}
+          <strong className="text-white">
+            {user.display_name} ({user.email})
+          </strong>{' '}
+          — identity is derived and signed server-side.
+        </div>
+      ) : null}
 
       {errorMessage ? (
         <div
@@ -357,9 +362,16 @@ export function ApprovalSection({
                     Workflow Run: {selectedDetail.workflow_run_id}
                   </span>
                 </div>
-                <span className="text-xs text-slate-400">
-                  Identity verified:{' '}
-                  {selectedDetail.identity_verified ? 'Yes' : 'No (unverified MVP)'}
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                    selectedDetail.identity_verified
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                  }`}
+                >
+                  {selectedDetail.identity_verified
+                    ? 'Verified Identity'
+                    : 'Unverified Legacy Record'}
                 </span>
               </div>
 
@@ -380,6 +392,42 @@ export function ApprovalSection({
                     <p className="mt-2 text-xs text-slate-300">
                       Evidence: {selectedDetail.workflow_run.evidence_summary}
                     </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {selectedDetail.bound_tool_name ? (
+                <div
+                  className={`rounded-lg border p-3.5 text-xs ${
+                    selectedDetail.bound_tool_risk === 'external_write'
+                      ? 'border-rose-500/40 bg-rose-950/20 text-rose-100'
+                      : 'border-amber-500/30 bg-amber-950/20 text-amber-100'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold uppercase tracking-wide">
+                      Exact Bound Operation ({selectedDetail.bound_tool_risk ?? 'bound'})
+                    </h3>
+                    <span className="rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[11px]">
+                      {selectedDetail.bound_tool_name}
+                    </span>
+                  </div>
+                  {selectedDetail.bound_tool_risk === 'external_write' ? (
+                    <p className="mt-1.5 text-rose-200">
+                      REAL EXTERNAL ACTION: Approving authorizes this exact recipient,
+                      message, and server sender identity. Modifying any argument
+                      invalidates approval.
+                    </p>
+                  ) : null}
+                  {selectedDetail.bound_provider_identity ? (
+                    <p className="mt-1 text-slate-300">
+                      Sender/Provider: <code>{selectedDetail.bound_provider_identity}</code>
+                    </p>
+                  ) : null}
+                  {selectedDetail.bound_arguments ? (
+                    <pre className="mt-2 overflow-x-auto rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-200">
+                      {JSON.stringify(selectedDetail.bound_arguments, null, 2)}
+                    </pre>
                   ) : null}
                 </div>
               ) : null}
@@ -421,57 +469,71 @@ export function ApprovalSection({
 
               {selectedDetail.status === 'pending' ? (
                 <div className="space-y-3 border-t border-slate-800 pt-4">
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <label className="block text-xs text-slate-300">
-                      <span>Reviewer Label (unverified MVP)</span>
-                      <input
-                        type="text"
-                        value={operatorName}
-                        onChange={(event) => setOperatorName(event.target.value)}
-                        placeholder="e.g. secops-reviewer-bob"
-                        disabled={submitting}
-                        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
-                      />
-                    </label>
-                    <label className="block text-xs text-slate-300">
-                      <span>Decision Comment (required for rejection)</span>
-                      <input
-                        type="text"
-                        value={comment}
-                        onChange={(event) => setComment(event.target.value)}
-                        placeholder="Document decision rationale..."
-                        disabled={submitting}
-                        className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
-                      />
-                    </label>
-                  </div>
+                  {isSelfApprovalBlocked ? (
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                      Separation of duties: you submitted this request, so
+                      another workspace Admin or Owner must approve it.
+                    </div>
+                  ) : null}
 
-                  <div className="flex flex-wrap gap-2.5">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleDecision('approve')}
-                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60"
-                    >
-                      Approve Recommendation
-                    </button>
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleDecision('reject')}
-                      className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
-                    >
-                      Reject Recommendation
-                    </button>
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleDecision('cancel')}
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-60"
-                    >
-                      Cancel Approval
-                    </button>
-                  </div>
+                  {canDecideByRole || canCancelByRole ? (
+                    <>
+                      <label className="block text-xs text-slate-300">
+                        <span>Decision Comment (required for rejection)</span>
+                        <input
+                          type="text"
+                          value={comment}
+                          onChange={(event) => setComment(event.target.value)}
+                          placeholder="Document decision rationale..."
+                          disabled={submitting}
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+                        />
+                      </label>
+
+                      <div className="flex flex-wrap gap-2.5">
+                        {canDecideByRole ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={submitting || isSelfApprovalBlocked}
+                              onClick={() => void handleDecision('approve')}
+                              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              Approve Recommendation
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => void handleDecision('reject')}
+                              className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
+                            >
+                              Reject Recommendation
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-xs text-slate-400">
+                            Admin or Owner role required to approve or reject.
+                          </span>
+                        )}
+
+                        {canCancelByRole ? (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleDecision('cancel')}
+                            className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-60"
+                          >
+                            Cancel Approval
+                          </button>
+                        ) : null}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      Read-only role: you do not have permission to act on
+                      pending approvals.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3.5 text-xs text-slate-300">
@@ -480,7 +542,11 @@ export function ApprovalSection({
                   </p>
                   <p className="mt-1">
                     Reviewer:{' '}
-                    {selectedDetail.decided_by ?? 'System / Superseded'} (unverified)
+                    {selectedDetail.decided_by ?? 'System / Superseded'} (
+                    {selectedDetail.identity_verified
+                      ? 'Verified'
+                      : 'Unverified Legacy'}
+                    )
                     {selectedDetail.decided_at
                       ? ` · ${new Date(selectedDetail.decided_at).toLocaleString()}`
                       : ''}
@@ -509,7 +575,11 @@ export function ApprovalSection({
                         </span>
                         {entry.actor_name ? (
                           <span className="ml-2 text-slate-400">
-                            by {entry.actor_name} (unverified)
+                            by {entry.actor_name} (
+                            {entry.identity_verified
+                              ? 'Verified'
+                              : 'Unverified Legacy'}
+                            )
                           </span>
                         ) : null}
                         {entry.comment ? (

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -31,12 +32,13 @@ class ApprovalCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_run_id: uuid.UUID
-    created_by: str | None = Field(default=None, max_length=120)
+    proposed_tool_name: str | None = Field(default=None, min_length=1, max_length=80)
+    proposed_arguments: dict[str, Any] | None = None
 
-    @field_validator("created_by", mode="before")
+    @field_validator("proposed_tool_name", mode="before")
     @classmethod
-    def validate_created_by(cls, value: object) -> str | None:
-        return _strip_optional_text(value, "created_by")
+    def validate_proposed_tool_name(cls, value: object) -> str | None:
+        return _strip_optional_text(value, "proposed_tool_name")
 
 
 class ApprovalApproveRequest(BaseModel):
@@ -44,13 +46,7 @@ class ApprovalApproveRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    decided_by: str = Field(..., min_length=1, max_length=120)
     comment: str | None = Field(default=None, max_length=2000)
-
-    @field_validator("decided_by", mode="before")
-    @classmethod
-    def validate_decided_by(cls, value: object) -> str:
-        return _strip_required_text(value, "decided_by")
 
     @field_validator("comment", mode="before")
     @classmethod
@@ -63,13 +59,7 @@ class ApprovalRejectRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    decided_by: str = Field(..., min_length=1, max_length=120)
     comment: str = Field(..., min_length=1, max_length=2000)
-
-    @field_validator("decided_by", mode="before")
-    @classmethod
-    def validate_decided_by(cls, value: object) -> str:
-        return _strip_required_text(value, "decided_by")
 
     @field_validator("comment", mode="before")
     @classmethod
@@ -82,13 +72,7 @@ class ApprovalCancelRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    decided_by: str = Field(..., min_length=1, max_length=120)
     comment: str | None = Field(default=None, max_length=2000)
-
-    @field_validator("decided_by", mode="before")
-    @classmethod
-    def validate_decided_by(cls, value: object) -> str:
-        return _strip_required_text(value, "decided_by")
 
     @field_validator("comment", mode="before")
     @classmethod
@@ -102,6 +86,7 @@ class ApprovalAuditLogResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    workspace_id: uuid.UUID
     approval_id: uuid.UUID
     request_id: uuid.UUID
     workflow_run_id: uuid.UUID
@@ -109,26 +94,35 @@ class ApprovalAuditLogResponse(BaseModel):
     from_status: ApprovalStatus | None = None
     to_status: ApprovalStatus
     actor_name: str | None = None
+    actor_user_id: uuid.UUID | None = None
     comment: str | None = None
     identity_verified: bool = False
     created_at: datetime
 
 
 class ApprovalResponse(BaseModel):
-    """Serialized approval record with explicit unverified MVP identity marker."""
+    """Serialized approval record with persisted verified vs legacy identity marker."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    workspace_id: uuid.UUID
     request_id: uuid.UUID
     workflow_run_id: uuid.UUID
     status: ApprovalStatus
     created_by: str | None = None
     decided_by: str | None = None
+    created_by_user_id: uuid.UUID | None = None
+    decided_by_user_id: uuid.UUID | None = None
     decision_comment: str | None = None
     decided_at: datetime | None = None
     superseded_by_workflow_run_id: uuid.UUID | None = None
     identity_verified: bool = False
+    bound_tool_name: str | None = None
+    bound_tool_risk: str | None = None
+    bound_arguments: dict[str, Any] | None = None
+    bound_provider_identity: str | None = None
+    bound_intent_fingerprint: str | None = None
     created_at: datetime
     updated_at: datetime
 

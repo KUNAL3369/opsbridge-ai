@@ -82,6 +82,8 @@ class RequestResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    workspace_id: uuid.UUID
+    created_by_user_id: uuid.UUID | None = None
     title: str
     description: str
     category: RequestCategory

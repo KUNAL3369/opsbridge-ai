@@ -269,10 +269,6 @@ describe('ExecutionSection', () => {
 
     // Stale recovery flow requires confirm_process_inactive
     fireEvent.change(
-      screen.getByPlaceholderText(/operator label \(unverified\)/i),
-      { target: { value: 'ops-lead' } },
-    )
-    fireEvent.change(
       screen.getByPlaceholderText(/recovery verification comment/i),
       { target: { value: 'Verified worker offline.' } },
     )
