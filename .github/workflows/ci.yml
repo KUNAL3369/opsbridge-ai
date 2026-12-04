@@ -27,7 +27,8 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     env:
-      DATABASE_URL: postgresql+psycopg://opsbridge:opsbridge_ci_password@127.0.0.1:5432/opsbridge_test
+      DATABASE_URL: postgresql+psycopg://opsbridge:opsbridge_ci_password@127.0.0.1:5432/opsbridge
+      TEST_DATABASE_URL: postgresql+psycopg://opsbridge:opsbridge_ci_password@127.0.0.1:5432/opsbridge_test
       LLM_PROVIDER: mock
       EMBEDDING_PROVIDER: mock
       EMAIL_PROVIDER: disabled
@@ -40,6 +41,8 @@ jobs:
         run: uv sync --frozen
       - name: Run Alembic migrations
         working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://opsbridge:opsbridge_ci_password@127.0.0.1:5432/opsbridge_test
         run: uv run alembic upgrade head
       - name: Run pytest
         working-directory: backend
