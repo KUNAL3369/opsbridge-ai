@@ -1,139 +1,125 @@
-# OpsBridge AI
+<div align="center">
 
-A governed agentic AI platform for IT operations that transforms operational requests into policy-grounded recommendations, routes sensitive actions through human approval and records controlled execution outcomes.
+# 🛡️ OpsBridge AI
 
----
+**A governed agentic AI platform for IT operations with policy-grounded RAG, human approval gates, and tamper-resistant audit logs.**
 
-## Product Demo
+Built to simulate how platform engineering teams triage IT operations requests using `pgvector` policy retrieval, a 6-node LangGraph advisory pipeline, and server-enforced Separation of Duties.
 
-### Product Overview — 25 seconds
+![React 19](https://img.shields.io/badge/React%2019-61DAFB?style=for-the-badge&logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS%20v4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![Python](https://img.shields.io/badge/Python%203.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL%20%2B%20pgvector-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-1C1C1C?style=for-the-badge)
+![Docker](https://img.shields.io/badge/Docker%20Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
-A short animated introduction to OpsBridge AI, showcasing policy-grounded AI recommendations, human approval, controlled execution and auditable outcomes using actual application screenshots.
-
-[![OpsBridge AI Product Overview (0:25)](docs/assets/demos/brag-thumbnail.png)](docs/assets/demos/opsbridge-ai-brag.mp4)
-
-### Technical Walkthrough — 2 minutes 45 seconds
-
-A detailed caption-led walkthrough of the working application, covering operational request intake, RAG retrieval, LangGraph orchestration, human approval, simulated tool execution and audit history.
-
-[![OpsBridge AI Technical Walkthrough (2:45)](docs/assets/demos/technical-thumbnail.png)](docs/assets/demos/opsbridge-ai-technical-v2.mp4)
-
-> Infrastructure execution is simulated. External notification integrations are disabled by default.
+</div>
 
 ---
 
-## Application Overview
+## ⚡ Try It Right Now
 
-![OpsBridge AI Operations Overview](docs/assets/overview-dark.png)
+Watch the recorded product demos below, or run the full stack locally with Docker Compose.
 
----
+| Demo | Duration | Preview |
+|---|---|---|
+| 🎬 **Product Overview** | 0:25 | [![OpsBridge AI Product Overview (0:25)](docs/assets/demos/brag-thumbnail.png)](docs/assets/demos/opsbridge-ai-brag.mp4) |
+| 🛠️ **Technical Walkthrough** | 2:45 | [![OpsBridge AI Technical Walkthrough (2:45)](docs/assets/demos/technical-thumbnail.png)](docs/assets/demos/opsbridge-ai-technical-v2.mp4) |
 
-## Problem Statement
-
-Internal IT and platform engineering teams spend significant time triaging repetitive access, incident, and change requests across scattered policy documents. Allowing an LLM to execute infrastructure changes directly without authorization is unsafe, while manual triage lacks consistent policy grounding and auditability.
-
-OpsBridge AI separates **advisory AI reasoning** from **human authorization** and **controlled tool execution** inside workspace-isolated boundaries.
-
----
-
-## Representative Operational Scenario
-
-1. **Request Intake:** A workspace `Member` submits an operational request (for example, temporary 2-hour read-only replica access for incident `INC-402`).
-2. **Policy-Grounded RAG Retrieval:** The backend embeds the request (`gemini-embedding-001`, 1536 dimensions) and retrieves relevant workspace SOP chunks from PostgreSQL `pgvector` using cosine similarity.
-3. **LangGraph Advisory Analysis:** A 6-node LangGraph pipeline produces a structured summary, suggested category/priority, evidence evaluation, and a recommended tool action with cited policy chunks.
-4. **Human Approval Gate:** Because requesters cannot self-approve (server-side Separation of Duties), an independent workspace `Admin` or `Owner` reviews the recommendation and approves or rejects the exact bound tool name, risk tier, and arguments.
-5. **Simulated Execution & Audit Trail:** Execution runs against simulated operational tools with idempotency protection, and every approval and execution transition is recorded in append-only, tamper-resistant PostgreSQL audit tables protected by `UPDATE`/`DELETE` triggers.
+> **Note:** Infrastructure execution is simulated, and external email/WhatsApp integrations are disabled by default via kill switches.
 
 ---
 
-## Core Capabilities
+## 🧠 The Problem It Solves
 
-- **Workspace Isolation:** Multi-tenant workspace boundaries enforced at both the FastAPI dependency layer (`X-Workspace-ID`) and PostgreSQL composite foreign-key layer.
-- **4-Role RBAC & Separation of Duties:** `Owner`, `Admin`, `Member`, and `Viewer` roles enforced server-side; requesters cannot approve their own requests.
-- **Policy-Grounded RAG:** PDF, DOCX, and TXT SOP ingestion, chunking, 1536-dim embeddings, and workspace-scoped `pgvector` similarity search with source citations.
-- **Deterministic LangGraph Orchestration:** 6 conditional nodes (`load_request` → `understand_request` → `retrieve_knowledge` → `evaluate_evidence` → `generate_recommendation` → `persist_workflow_run`) producing strictly advisory outputs.
-- **Approval Argument Binding & Idempotency:** Approvals bind exact tool parameters; simulated write tools require an unconsumed approval and enforce idempotency keys.
-- **Authentication & Hardening:** Argon2id password hashing, opaque `HttpOnly` session cookies, CSRF double-submit tokens, and PostgreSQL-backed rate limiting.
+Internal IT and platform teams spend hours triaging repetitive access, incident, and change requests across scattered SOP documents. Letting an LLM execute infrastructure changes directly is unsafe, while manual triage lacks consistent policy grounding and auditability.
+
+- Separates **advisory AI reasoning** from **human authorization** and **controlled tool execution**
+- Grounds every recommendation in workspace-scoped SOP chunks via `pgvector` similarity search
+- Enforces server-side **Separation of Duties** so requesters can never approve their own requests
+- Records every approval and execution transition in append-only PostgreSQL audit tables
 
 ---
 
-## System Architecture
+## 🔥 Key Highlights
+
+- **Multi-Tenant Workspace Isolation:** Enforced at both the FastAPI dependency layer (`X-Workspace-ID`) and PostgreSQL composite foreign-key constraints.
+- **6-Node Deterministic LangGraph Pipeline:** Runs `load_request` -> `understand_request` -> `retrieve_knowledge` -> `evaluate_evidence` -> `generate_recommendation` -> `persist_workflow_run` with fail-fast routing.
+- **Approval Argument Binding & Idempotency:** Approvals bind exact tool names, risk tiers, and arguments; write tools require an unconsumed approval and idempotency key.
+- **Security Hardening:** Argon2id password hashing, opaque `HttpOnly` session cookies, CSRF double-submit tokens, PostgreSQL-backed rate limiting, and `UPDATE`/`DELETE` audit-log triggers.
+- **CI-Verified Test Suite:** 170 automated tests (130 `pytest` backend, 40 `vitest` frontend) plus `oxlint` and production build checks in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+---
+
+## ✨ Features
+
+| Feature | Description |
+|---|---|
+| 📥 **Request Intake** | Submit operational requests (e.g., temporary replica access) scoped to a workspace |
+| 📚 **Policy-Grounded RAG** | Ingest PDF, DOCX, and TXT SOPs into 1536-dim `pgvector` embeddings with citations |
+| 🤖 **LangGraph Advisory Analysis** | Structured intent extraction, evidence sufficiency scoring, and tool recommendations |
+| 🛡️ **Human Approval Gate** | 4-role RBAC (`Owner`, `Admin`, `Member`, `Viewer`); only `Admin`/`Owner` can approve |
+| ⚙️ **Simulated Tool Execution** | Executes bound, approved actions against simulated handlers with idempotency protection |
+| 📜 **Tamper-Resistant Audit Trail** | PostgreSQL triggers block `UPDATE` and `DELETE` on approval and execution audit logs |
+| 🔔 **Gated Notifications** | Optional SMTP/Resend email and GoWA WhatsApp adapters, off by default |
+
+---
+
+## 🏗️ How It Works
 
 ```text
 React 19 UI (HttpOnly Cookie + CSRF + X-Workspace-ID)
-  │
-  ▼
-FastAPI API Layer (RBAC + PostgreSQL Rate Limiting)
-  │
-  ├──► Gemini LLM + pgvector RAG (1536-dim policy retrieval)
-  │
-  ▼
-LangGraph Workflow (6 conditional nodes → advisory recommendation)
-  │
-  ▼
+        │
+        ▼
+FastAPI API Layer (4-Role RBAC + PostgreSQL Rate Limiting)
+        │
+        ├──► Knowledge Base & pgvector RAG (1536-dim SOP retrieval)
+        │
+        ▼
+LangGraph Workflow (6 nodes -> strictly advisory recommendation)
+        │
+        ▼
 Human Approval Gate (Admin/Owner only; self-approval blocked)
-  │
-  ▼
-Controlled Tool Execution (Idempotency key + simulated/external kill switches)
-  │
-  ▼
-PostgreSQL Audit Logs (append-only / tamper-resistant triggers)
+        │
+        ▼
+Controlled Tool Execution (Idempotency key + external kill switches)
+        │
+        ▼
+PostgreSQL Audit Logs (append-only UPDATE/DELETE triggers)
 ```
 
-![OpsBridge AI System Architecture](docs/assets/architecture-overview.png)
-
 ---
 
-## AI Workflow
-
-1. `load_request` — Loads workspace-scoped request context.
-2. `understand_request` — Extracts structured intent, category, and priority via Gemini.
-3. `retrieve_knowledge` — Queries workspace `pgvector` index for relevant policy chunks.
-4. `evaluate_evidence` — Scores policy sufficiency and flags missing evidence.
-5. `generate_recommendation` — Produces an advisory action recommendation with citations.
-6. `persist_workflow_run` — Saves the workflow run, citations, and node trace to PostgreSQL.
-
----
-
-## Technology Stack
+## 🧰 Tech Stack
 
 | Layer | Technology |
 |---|---|
 | **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React |
-| **Backend** | FastAPI, Python 3.12+, SQLAlchemy 2, Alembic, Pydantic Settings |
-| **AI & Orchestration** | LangGraph, Gemini (`gemini-flash-lite-latest`, `gemini-embedding-001`) |
+| **Backend** | FastAPI, Python 3.11+, SQLAlchemy 2, Alembic, Pydantic Settings |
+| **AI & Orchestration** | LangGraph, OpenAI-compatible LLM & embedding providers (Gemini / OpenAI / mock) |
 | **Database** | PostgreSQL 16 + `pgvector` |
-| **Security** | Argon2id, opaque session cookies, CSRF double-submit, PostgreSQL audit triggers |
-| **Containerization** | Docker Compose (`Dockerfile`, `nginx.conf`) — local dev & container builds verified |
+| **Security** | Argon2id, `HttpOnly` session cookies, CSRF double-submit, PostgreSQL audit triggers |
+| **Containerization & CI** | Docker Compose, `uv`, GitHub Actions (`pytest`, `vitest`, `oxlint`) |
 
 ---
 
-## Security and Governance
+## 📸 Screenshots
 
-- **Append-Only Audit Protection:** PostgreSQL triggers block `UPDATE` and `DELETE` operations on `approval_audit_logs` and `execution_audit_logs` under standard application roles.
-- **Kill Switches by Default:** `TOOLS_EXTERNAL_EMAIL_ENABLED` and `TOOLS_EXTERNAL_WHATSAPP_ENABLED` default to `false`; `EMAIL_PROVIDER` and `WHATSAPP_PROVIDER` default to `disabled`.
-- **Historical RBAC Trade-Off:** The earlier `Reviewer` role was consolidated into `Member` during workspace isolation hardening (documented in [Security Model](docs/SECURITY_MODEL.md) and [Design Decisions](docs/DESIGN_DECISIONS.md)).
+### Operations Overview (Dark Mode)
+![OpsBridge AI Operations Overview](docs/assets/overview-dark.png)
 
----
+### System Architecture
+![OpsBridge AI System Architecture](docs/assets/architecture-overview.png)
 
-## Automated Testing
-
-Latest verified local regression baseline:
-
-- **Backend (`pytest`):** 130 passed
-- **Frontend (`vitest`):** 40 passed
-- **Total Automated Tests:** 170 passed
-- **Frontend Lint (`oxlint`):** 0 errors
-- **Production Frontend Build:** Passed (`104.42 kB` gzipped JS bundle)
-- **Docker Compose:** Configuration validated
-
-CI workflows in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) run with `LLM_PROVIDER=mock`, `EMBEDDING_PROVIDER=mock`, and external providers disabled so no live API keys are required.
+> See all views (Workflows, Requests, Knowledge Base, Audit History, Integrations) in the [Screenshot & Architecture Gallery](docs/GALLERY.md).
 
 ---
 
-## Quick Start
+## 🚀 Run Locally
 
-### 1. Start PostgreSQL with `pgvector`
+### 1. Clone and start PostgreSQL (`pgvector`)
 
 ```bash
 git clone https://github.com/KUNAL3369/opsbridge-ai.git
@@ -141,19 +127,32 @@ cd opsbridge-ai
 docker compose up -d
 ```
 
-### 2. Configure environment and run backend
+### 2. Configure environment and start the backend
 
 ```bash
 cp .env.example .env
-# Set DATABASE_URL and GEMINI_API_KEY in .env (email and WhatsApp stay disabled by default)
+```
 
+Update `.env` with your database and AI provider settings (email and WhatsApp stay disabled by default):
+
+```env
+POSTGRES_PASSWORD=your_secure_local_password
+DATABASE_URL=postgresql+psycopg://opsbridge:your_secure_local_password@127.0.0.1:5434/opsbridge
+LLM_PROVIDER=gemini
+LLM_API_KEY=your_api_key_here
+EMBEDDING_PROVIDER=openai
+EMBEDDING_API_KEY=your_api_key_here
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+```bash
 cd backend
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 3. Run frontend
+### 3. Start the frontend
 
 ```bash
 cd frontend
@@ -161,31 +160,46 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` and complete the initial Owner bootstrap flow (or review [Quickstart](docs/QUICKSTART.md) and [Configuration](docs/CONFIGURATION.md)).
+Open [http://localhost:5173](http://localhost:5173) and complete the initial `Owner` bootstrap flow.
 
 ---
 
-## Technical Documentation
+## 🎯 Why This Project Matters
 
-- **Visual Gallery:** [Screenshot & Architecture Gallery](docs/GALLERY.md)
-- **Architecture & AI:** [Architecture Overview](docs/ARCHITECTURE.md) · [AI Workflow](docs/AI_WORKFLOW.md) · [Design Decisions](docs/DESIGN_DECISIONS.md)
-- **API & Data:** [API Reference](docs/API.md) · [Database Schema & Triggers](docs/DATABASE.md)
-- **Security & Governance:** [Security Policy](SECURITY.md) · [Security Model](docs/SECURITY_MODEL.md) · [AI Governance](docs/AI_GOVERNANCE.md) · [Threat Model](docs/THREAT_MODEL.md)
-- **Setup & Operations:** [Quickstart](docs/QUICKSTART.md) · [Configuration](docs/CONFIGURATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
-- **Portfolio & Interviews:** [Portfolio Summary](docs/PORTFOLIO_SUMMARY.md) · [Engineering Case Study](docs/CASE_STUDY.md) · [Interview Guide](docs/INTERVIEW_GUIDE.md)
+- **Safe Agentic Boundaries:** Demonstrates how to pair LLM reasoning with deterministic LangGraph state machines so AI never holds unchecked execution authority.
+- **Defense-in-Depth Multi-Tenancy:** Combines API-layer workspace checks (`X-Workspace-ID`) with PostgreSQL composite foreign keys and append-only audit triggers.
+- **Honest Local-First Design:** Ships with mock/simulated execution handlers, default-off external kill switches (`TOOLS_EXTERNAL_EMAIL_ENABLED=false`), and zero-secret CI.
 
 ---
 
-## Known Limitations
+## 🔮 Planned Improvements
 
-- **Simulated Infrastructure Execution:** Tool execution operates against simulated internal handlers rather than live cloud/IAM infrastructure.
-- **External Integrations Disabled by Default:** Email and WhatsApp adapters are included as gated integrations and remain off unless explicitly configured.
-- **Local Portfolio Scope:** Built and verified as a local-first engineering portfolio system; not commercially certified or deployed to production cloud infrastructure.
-- **Role Consolidation:** `Reviewer` is currently consolidated into `Member` (with Separation of Duties enforced per request).
+- [ ] Add live cloud IAM / Terraform tool adapters gated behind workspace approval policies
+- [ ] Add Slack and webhook approval notifications for `Admin`/`Owner` reviewers
+- [ ] Support per-workspace LLM and embedding provider configuration in the UI
+- [ ] Add one-click cloud deployment manifests and hosted demo environment
 
 ---
 
-## Media Credits
+## 📚 Docs & Media Credits
 
-- **Background Music (`opsbridge-ai-brag.mp4`):** *"Happy Beats / Business Moves (Vol. 1)"* (`happy-beats-business-moves-vol-1-by-ende-dot-app.mp3`) by **Sascha Ende** ([ende.app](https://ende.app/en)), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Adapted (trimmed and faded to 25 seconds) for the product overview video.
-- **Sound Effects (`opsbridge-ai-brag.mp4`):** `bong_001.ogg` and `click_001.ogg` by **Kenney** ([kenney.nl](https://kenney.nl/)), licensed under **CC0 1.0** (Public Domain).
+- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [AI Workflow](docs/AI_WORKFLOW.md) · [API Reference](docs/API.md) · [Database & Triggers](docs/DATABASE.md) · [Security Model](docs/SECURITY_MODEL.md) · [Quickstart](docs/QUICKSTART.md)
+- **Known Limitations:** Tool execution is simulated; external integrations are off by default; built as a local-first portfolio system.
+- **Media Credits (`opsbridge-ai-brag.mp4`):** Music *"Happy Beats / Business Moves (Vol. 1)"* by **Sascha Ende** ([ende.app](https://ende.app/en), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), trimmed/faded to 25s); SFX `bong_001.ogg` and `click_001.ogg` by **Kenney** ([kenney.nl](https://kenney.nl/), CC0 1.0).
+
+---
+
+## 📬 Let's Connect
+
+🟢 **Open to:** Frontend Engineer · Product Engineer · Internal Tools Developer · Startup Software Engineer · AI Application Developer (entry-level & early-stage startups)
+
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Kunal%20Prabhakar-0077B5?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/prabhakarkunal)
+[![Email](https://img.shields.io/badge/Email-kunal.prabhakar3082%40gmail.com-D14836?style=for-the-badge&logo=gmail&logoColor=white)](mailto:kunal.prabhakar3082@gmail.com)
+
+---
+
+<div align="center">
+
+⭐ **Found this useful? Star the repo - it helps others discover it.**
+
+</div>
