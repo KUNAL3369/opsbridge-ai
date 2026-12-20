@@ -191,15 +191,16 @@ Open [http://localhost:5173](http://localhost:5173) and complete the initial `Ow
 
 ## 📬 Let's Connect
 
-🟢 **Open to:** Frontend Engineer · Product Engineer · Internal Tools Developer · Startup Software Engineer · AI Application Developer (entry-level & early-stage startups)
+🟢 **Open to:** Applied AI Engineer · Forward Deployed Engineer (FDE) · LLM Applications · RAG & Agentic Workflows · AI Evaluation & Full-Stack AI Roles (FDE roles & Applied AI teams)
 
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-Kunal%20Prabhakar-0077B5?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/prabhakarkunal)
+[![Portfolio](https://img.shields.io/badge/Portfolio-kunal3369.github.io-FF6B6B?style=for-the-badge&logo=google-chrome&logoColor=white)](https://kunal3369.github.io/kunal_portfolio/)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Kunal%20Prabhakar-0077B5?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/prabhakarkunal/)
 [![Email](https://img.shields.io/badge/Email-kunal.prabhakar3082%40gmail.com-D14836?style=for-the-badge&logo=gmail&logoColor=white)](mailto:kunal.prabhakar3082@gmail.com)
 
 ---
 
 <div align="center">
 
-⭐ **Found this useful? Star the repo - it helps others discover it.**
+⭐ **Thanks for visiting — feel free to reach out via [email](mailto:kunal.prabhakar3082@gmail.com) or [LinkedIn](https://www.linkedin.com/in/prabhakarkunal/).**
 
 </div>
